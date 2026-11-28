@@ -1,5 +1,7 @@
 # x86-64 decomposition contract
 
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+
 Gate 7 decomposes `kernel/src/arch/x86_64/cpu.rs` without changing runtime
 behavior. The pre-extraction file contains 48,510 lines. Extraction follows
 the ownership boundaries established by Gates 4 through 6; line count is an

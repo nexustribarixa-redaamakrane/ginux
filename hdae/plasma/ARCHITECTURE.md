@@ -1,5 +1,7 @@
 # Ginux KDE Plasma Architecture
 
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+
 ## Scope and authority
 
 This document is authoritative only for the independent KDE Plasma track on

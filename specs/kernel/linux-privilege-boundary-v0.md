@@ -1,5 +1,7 @@
 # Linux Privilege Boundary v0
 
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+
 **Status:** Fail-closed privileged-operation policy exercised by measured PID 1.
 
 Container UID/GID 0 is an identity inside the generation-bound Linux user

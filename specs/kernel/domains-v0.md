@@ -1,5 +1,7 @@
 # Native Domain Metadata v0
 
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+
 **Status:** Sealed control-plane and delegated service domains executing at ring 3.
 
 The kernel constructs one initial control-plane domain and one isolated service

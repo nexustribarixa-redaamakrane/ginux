@@ -1,5 +1,7 @@
 # Initramfs Archive Profile v0
 
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+
 **Status:** Independently measured deterministic proof image published read-only during QEMU boot.
 
 Ginux uses a bounded ASCII `newc` CPIO profile as the first step toward a

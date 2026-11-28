@@ -1,5 +1,7 @@
 # Gate 11 Matched Topology Benchmarks
 
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+
 Gate 11 measures the same Rocky Linux 10 userspace and pinned x86-64 sysbench
 binary on Linux and Ginux under matched one-, two-, and four-vCPU QEMU TCG
 configurations. It separates a fixed one-thread series from a scaled series in

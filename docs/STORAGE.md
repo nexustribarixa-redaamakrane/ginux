@@ -1,5 +1,7 @@
 # Host Storage
 
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+
 Ginux uses one host-owned block volume for durable system objects. Under QEMU,
 `make run` creates `build/qemu/volume.raw` as a sparse 64 GiB file. The volume
 size is not a runtime allocation cap: sparse backing storage grows as sectors

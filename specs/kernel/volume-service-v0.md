@@ -1,5 +1,7 @@
 # Persistent Volume Service v0
 
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+
 **Status:** Capability-separated ring-3 writer and replacement reader verified
 under control ABI v4. The backing media remains an in-kernel memory model.
 

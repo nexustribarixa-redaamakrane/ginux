@@ -1,5 +1,7 @@
 # ADR 0004: Hybrid native Ginux desktop with Wayland interoperability
 
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+
 **Status:** Accepted for the independent KDE Plasma track on branch `ginux`
 (base `4d4a53bbcc09b16e56aa5eb671ac815f16f2b82f`). Does not modify upstream
 direction or supersede this ADR for other branches.

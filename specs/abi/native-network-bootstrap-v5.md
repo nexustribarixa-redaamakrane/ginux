@@ -1,5 +1,7 @@
 # Native Network Service Bootstrap ABI v5
 
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+
 **Status:** Additive resident reliable-egress extension verified across two
 interrupt-completed virtio-net transmissions under QEMU/TCG.
 

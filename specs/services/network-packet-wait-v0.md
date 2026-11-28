@@ -1,5 +1,7 @@
 # Native Network Packet Wait v0
 
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+
 **Status:** An empty-queue ring-3 consumer blocks and is woken by an isolated
 ring-3 producer under QEMU/TCG.
 

@@ -1,5 +1,7 @@
 # Linux x86-64 Userspace Compatibility Matrix
 
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+
 This document is the compatibility ledger for running unmodified Linux x86-64
 userspace on Ginux. It records the target contract, the current implementation,
 and the remaining work. It is an index, not a substitute for the detailed

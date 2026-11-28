@@ -1,5 +1,7 @@
 # Runtime use cases and acceptance tests
 
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+
 This catalog turns the current architecture into observable behavior. A use
 case is considered supported only when the listed automated gate passes against
 the real UEFI image; controller-only state simulation is not sufficient.

@@ -1,5 +1,7 @@
 # AI-writing tells and editing checklist
 
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+
 This is an editing rubric, not an authorship detector. No word, punctuation
 mark, sentence pattern, or detector score proves that AI wrote a document.
 Human writers use every feature below, models and genres differ, and editing

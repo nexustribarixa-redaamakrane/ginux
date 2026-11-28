@@ -1,5 +1,7 @@
 # Gate 12 Baseline
 
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+
 Gate 12 began from merged `main` commit `a2a1eace`. The matched matrix used
 the pinned x86-64 sysbench binary, Q35 under TCG, 2 GiB memory, nine samples
 per workload cell, and identical vCPU/thread topology for Rocky-on-Linux and

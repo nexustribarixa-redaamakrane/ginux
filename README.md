@@ -1,7 +1,36 @@
-# Ginux
+# Ginux — independent standalone-kernel continuation
+
+> [!IMPORTANT]
+> **This branch is an independent fork of the original standalone Ginux
+> kernel. It is not the actual/current Ginux project and is not endorsed by
+> gmkurtzer.**
+>
+> Upstream Ginux at <https://github.com/gmkurtzer/ginux> has stopped developing
+> the standalone kernel. Its README now describes Ginux as **a configurable
+> userspace kernel for isolated Linux compatibility instances, running as an
+> ordinary Linux process on a Linux host**. The final standalone-kernel source
+> is preserved upstream on the
+> [`bootable-kernel`](https://github.com/gmkurtzer/ginux/tree/bootable-kernel)
+> branch and the
+> [`bootable-kernel-final`](https://github.com/gmkurtzer/ginux/tree/bootable-kernel-final)
+> tag (commit `4d4a53bbcc09b16e56aa5eb671ac815f16f2b82f`).
+>
+> This branch deliberately continues the **original genuine kernel** from that
+> checkpoint, with the long-term objective of running KDE Plasma 6 natively on
+> Ginux. It follows the new independent track in
+> [`hdae/plasma/PROJECT.md`](hdae/plasma/PROJECT.md) and
+> [`docs/decisions/0004-hybrid-native-desktop.md`](docs/decisions/0004-hybrid-native-desktop.md).
+>
+> See [`docs/FORK-NOTICE.md`](docs/FORK-NOTICE.md) for the full provenance and
+> disclaimer. Nothing here should be read as upstream approval or as a claim
+> that this fork is the current Ginux userspace-kernel project.
+
+> [!NOTE]
+> The following contribution-freeze notice is **historical upstream context**;
+> it describes gmkurtzer's repository, not this independent fork.
 
 > [!CAUTION]
-> ## Standalone-kernel contribution freeze
+> ## Standalone-kernel contribution freeze (upstream, historical)
 >
 > **No new pull requests or issues for the standalone kernel will be accepted
 > after 11:59 p.m. Pacific Time on November 4, 2026. Anything opened after
@@ -13,6 +42,24 @@
 > kernel accomplished the research objective it was created to test, and this
 > upstream project will not continue that direction. The code remains open
 > source and available to fork under its existing license.
+
+## This fork versus upstream Ginux
+
+The `Project transition` section below describes **what gmkurtzer did with the
+upstream repository**. It is retained because this fork begins from the final
+state of that work. It does not describe the direction of this branch.
+
+| | Upstream Ginux (`gmkurtzer/ginux`) | This branch (`nexustribarixa-redaamakrane/ginux`, `ginux`) |
+|---|---|---|
+| Current architecture | Userspace kernel running as an ordinary process on Linux | Independent standalone kernel that boots directly via UEFI |
+| Standalone kernel | Development stopped; final state archived at `bootable-kernel-final` | Continued from `4d4a53bb` (`bootable-kernel-final`) |
+| Long-term goal | Contract-bound Linux compatibility above a Linux host | KDE Plasma 6 running natively on Ginux |
+| Affiliation | Original project by gmkurtzer | Independent fork; no upstream endorsement |
+
+All capability, compatibility, and test statements in the rest of this README
+describe the **frozen standalone-kernel checkpoint** that this fork inherited.
+They are not claims about the current upstream userspace-kernel project, and
+they are not claims of complete Linux conformance or production readiness.
 
 ## Project transition
 

@@ -1,5 +1,7 @@
 # Boot Handoff Contract v2
 
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+
 **Status:** Superseded by `handoff-v3.md`.
 
 Version 2 retains the v1 header, UEFI memory map, ACPI RSDP, and shutdown entry,
