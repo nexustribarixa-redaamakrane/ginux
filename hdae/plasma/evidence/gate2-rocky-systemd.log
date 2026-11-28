@@ -1,0 +1,19 @@
+    Finished `release` profile [optimized] target(s) in 8.66s
+Built build/linux-probe.elf and build/linux-dynamic
+    Finished `release` profile [optimized] target(s) in 1.74s
+Built target/x86_64-unknown-none/release/ginux-controller-runtime
+    Finished `release` profile [optimized] target(s) in 7.58s
+Built target/x86_64-unknown-none/release/ginux-network-service-runtime
+    Finished `release` profile [optimized] target(s) in 1.30s
+Built target/x86_64-unknown-none/release/ginux-protocol-service-runtime
+    Finished `release` profile [optimized] target(s) in 1.20s
+Built target/x86_64-unknown-none/release/ginux-graphics-service-runtime
+    Finished `release` profile [optimized] target(s) in 2.98s
+Built target/x86_64-unknown-none/release/ginux-volume-service-runtime
+Generated boot/efi/src/generated_boot.rs from control-plane/bootstrap.hex signed by the development-only RFC test key
+Building Ginux for x86_64-unknown-uefi (release)
+   Compiling ginux-boot v0.1.0 (/mnt/c/Users/KARIMABENDA/Pictures/ginux/boot/efi)
+    Finished `release` profile [optimized] target(s) in 42.97s
+Built build/esp/EFI/BOOT/BOOTX64.EFI
+truncate: failed to truncate '/mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd-volume.raw' at 68719476736 bytes: No space left on device
+make: *** [Makefile:182: test-rocky-systemd] Error 1

@@ -1,0 +1,101 @@
+    Finished `release` profile [optimized] target(s) in 4.52s
+Built build/linux-probe.elf and build/linux-dynamic
+    Finished `release` profile [optimized] target(s) in 1.04s
+Built target/x86_64-unknown-none/release/ginux-controller-runtime
+    Finished `release` profile [optimized] target(s) in 3.24s
+Built target/x86_64-unknown-none/release/ginux-network-service-runtime
+    Finished `release` profile [optimized] target(s) in 0.78s
+Built target/x86_64-unknown-none/release/ginux-protocol-service-runtime
+    Finished `release` profile [optimized] target(s) in 0.88s
+Built target/x86_64-unknown-none/release/ginux-graphics-service-runtime
+    Finished `release` profile [optimized] target(s) in 0.93s
+Built target/x86_64-unknown-none/release/ginux-volume-service-runtime
+Generated boot/efi/src/generated_boot.rs from control-plane/bootstrap.hex signed by the development-only RFC test key
+Building Ginux for x86_64-unknown-uefi (release)
+   Compiling ginux-boot v0.1.0 (/mnt/c/Users/KARIMABENDA/Pictures/ginux/boot/efi)
+    Finished `release` profile [optimized] target(s) in 23.06s
+Built build/esp/EFI/BOOT/BOOTX64.EFI
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+Rocky timing QEMU-start-to-multi-user: 256891 ms
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+Rocky timing Linux-init-to-console: 51154 ms
+Rocky timing domain-start-to-login: 238 s
+Rocky timing Linux-init-to-login: 59 s
+Rocky systemd console login target passed.
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+Rocky timing QEMU-start-to-multi-user: 175268 ms
+Rocky timing Linux-init-to-console: 90892 ms
+Rocky timing domain-start-to-login: 124 s
+Rocky timing Linux-init-to-login: 90 s
+Rocky systemd console login target passed.
+grep: /mnt/c/Users/KARIMABENDA/Pictures/ginux/build/qemu/rocky-systemd.log: No data available
+Rocky background start returned to the controller with observable boot state.
