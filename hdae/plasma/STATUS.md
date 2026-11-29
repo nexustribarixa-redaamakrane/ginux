@@ -12,24 +12,21 @@
 - Track root: `hdae/plasma/`
 - Branch: `ginux` in `nexustribarixa-redaamakrane/ginux` (fork)
 - Base commit: `4d4a53bbcc09b16e56aa5eb671ac815f16f2b82f` (`bootable-kernel-final`)
-- Active gate: none. Gate 2 was accepted, closed, committed, and pushed on
-  2026-11-28. Gate 1 was accepted, closed, and committed as `540ab171` on
-  2026-11-28.
-- Status: reproducible WSL/Linux toolchain established with human authorization;
-  baseline evidence archived and committed to branch `ginux`; no kernel content
-  changes. No further gate is authorized.
-- Last evidence: `make doctor` exit 0; `make check` exit 0; `make test` exit 2
-  at the corrupt-media subtest while the README's supervisor failure did not
-  reproduce; `make test-rocky-systemd` exit 0 with an ext4 volume and
-  `GINUX_ROCKY_RUNTIME_TIMEOUT=900`; bare-metal Clang syntax check exit 0.
-  Logs are in `hdae/plasma/evidence/`.
-- Open decisions or limitations: the corrupt-media `make test` failure is
-  unresolved and deferred to a later storage/qualification gate; CRLF-to-LF
-  working-tree normalization of shell scripts and `profile.tsv` is
-  content-neutral and intentionally uncommitted; no kernel changes have been
-  made; upstream freeze means no upstream endorsement is claimed.
-- Exact next action: stop. Gate 3 and all later gates require explicit human
-  authorization before any implementation begins.
+- Active gate: none. Gates 1-6 accepted; Gates 1-2 committed/pushed
+  (`540ab171`, `1c3318e1`), Gates 3-6 recorded in `gates-done/` but uncommitted.
+- Status: Gate 4 structured console, panic dump/debugger; Gate 5 IBM VGA 8x16
+  Unicode font; Gate 6 Unicode 18.0 console algorithms. Final `make check` and
+  `make build` both exit 0 with the normal (non-probe) kernel image restored.
+- Last evidence: boot PPM/PNG frames show text -> black -> verification panel ->
+  final GUI; induced panic shows source `lib.rs:516`, severity markers, end
+  marker, debugger prompt, and real `help`/`regs` output; `make check` and
+  `make build` exit 0.
+- Open decisions or limitations: only `help` and `regs` debugger commands were
+  exercised; Gate 5 coverage/licensing and Gate 6 algorithm approximations are
+  accepted limitations; Gate 2's corrupt-media `make test` subtest remains
+  deferred; no upstream endorsement is claimed.
+- Exact next action: obtain commit/push authorization for the accumulated
+  Gates 3-6 changes.
 
 ## Governing outcome
 
@@ -44,9 +41,17 @@ ultimate milestone, reached only through genuine implementations and evidence.
 - Gate 1: checkpoint, authorized 2026-11-27, accepted and closed 2026-11-28
   with explicit commit authorization.
 - Gate 2: checkpoint, authorized 2026-11-27, accepted and closed 2026-11-28
-  with explicit commit and push authorization. Review is required at every gate
-  boundary; no batch delegation is authorized.
-- Gates 3-22: not authorized; their labels in `PLAN.md` remain proposals.
+  with explicit commit and push authorization.
+- Gate 3: checkpoint, authorized 2026-11-28, accepted by the human on
+  2026-11-28; uncommitted at the checkpoint.
+- Gate 4: checkpoint, authorized 2026-11-28 with embedded source map and
+  extended debugger scope. Not accepted; review required at every gate
+  boundary. No batch delegation is authorized.
+- Gate 5: checkpoint, authorized by direct human request 2026-11-29, accepted
+  2026-11-29 with coverage/licensing limitations recorded.
+- Gate 6: checkpoint, authorized by direct human request 2026-11-29, accepted
+  2026-11-29 with Unicode algorithm approximations recorded.
+- Gates 7-22: not authorized.
 - The root `hdae/` ledger and its Gate 19-31 closure records are historical and
   remain unchanged by this track.
 
