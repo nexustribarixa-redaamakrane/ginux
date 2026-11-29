@@ -9,6 +9,8 @@ publish = false
 default = []
 verification-boot = []
 linux-boot-profile = []
+no-panic-source-map = []
+panic-probe = []
 
 [lib]
 path = "src/lib.rs"

@@ -9,6 +9,7 @@ publish = false
 default = []
 verification-boot = ["ginux-kernel/verification-boot"]
 linux-boot-profile = ["ginux-kernel/linux-boot-profile"]
+panic-probe = ["ginux-kernel/panic-probe"]
 
 [[bin]]
 name = "ginux-boot"

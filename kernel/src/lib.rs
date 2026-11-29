@@ -3,11 +3,13 @@
 mod address_space;
 mod arch;
 mod capability;
+mod console_font;
 mod control_abi;
 mod controller_devices;
 mod crypto;
 mod domain;
 mod executable;
+mod framebuffer_console;
 mod image_store;
 mod initramfs;
 mod ipc;
@@ -30,10 +32,13 @@ mod native_elf;
 mod network;
 mod owned_state;
 mod packet;
+#[cfg(not(feature = "no-panic-source-map"))]
+mod panic_sites;
 mod pe;
 mod published_rootfs;
 mod scheduler;
 mod sync;
+mod unicode_tables;
 mod volume;
 
 use core::arch::{asm, global_asm};
@@ -64,6 +69,7 @@ static HOST_CONTROL: HostControlOwner = HostControlOwner {
     oci_pull_started: AtomicU64::new(0),
     persisted_oci_catalog: UnsafeCell::new([0; ginux_oci_cache::ENCODED_SIZE]),
 };
+static RESET_SYSTEM: AtomicU64 = AtomicU64::new(0);
 const EFI_RESET_SHUTDOWN: u32 = 2;
 const EFI_RESET_COLD: u32 = 0;
 const EFI_SUCCESS: usize = 0;
@@ -203,7 +209,7 @@ pub unsafe extern "sysv64" fn kernel_entry(boot_info: *const BootInfo) -> ! {
 unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     let kernel_boot_started = arch::x86_64::timer::timestamp_counter();
     serial_init();
-    serial_write_raw(b"ginux: booting\r\n");
+    serial_write_early(b"ginux: booting\r\n");
     serial_write("ginux: kernel entered after ExitBootServices\r\n");
 
     if !sync::verify_primitives() {
@@ -412,6 +418,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     let nmi_guard = arch::x86_64::cpu::nmi_guard_page();
     let machine_check_guard = arch::x86_64::cpu::machine_check_guard_page();
     let privilege_stack_guard = arch::x86_64::cpu::privilege_stack_guard_page();
+    RESET_SYSTEM.store(boot_info.reset_system as usize as u64, Ordering::Relaxed);
     let required_addresses = [
         kernel_main as *const () as usize,
         boot_info as *const BootInfo as usize,
@@ -494,6 +501,20 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         kernel_fail("ginux: page-table transition failed\r\n");
     };
     serial_write("ginux: kernel page tables active\r\n");
+    if !framebuffer_console::install(
+        boot_info.framebuffer_base,
+        boot_info.framebuffer_size,
+        boot_info.framebuffer_width,
+        boot_info.framebuffer_height,
+        boot_info.framebuffer_stride,
+        boot_info.framebuffer_format,
+    ) {
+        kernel_fail("ginux: framebuffer boot console installation failed\r\n");
+    }
+    serial_write("ginux: framebuffer boot console active\r\n");
+    #[cfg(feature = "panic-probe")]
+    kernel_fail("ginux: verification panic probe\r\n");
+    serial_write_early(b"ginux: \xe2\x95\x94\xe2\x95\x90\xe2\x95\x90 unicode 8x16 \xe2\x95\x90\xe2\x95\x90\xe2\x95\x97 \xe2\x98\xba \xe2\x99\xa5 \xe2\x99\xa6 \xe2\x99\xa3 \xe2\x99\xa0 \xe2\x94\x9c\xe2\x94\x80\xe2\x94\xbc\xe2\x94\x80\xe2\x94\xa4\r\n");
     if !controller_devices::install(controller_devices::FramebufferInfo {
         base: boot_info.framebuffer_base,
         size: boot_info.framebuffer_size,
@@ -502,6 +523,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         stride: boot_info.framebuffer_stride,
         format: boot_info.framebuffer_format,
     }) || !controller_devices::verify_contract()
+        || !framebuffer_console::verify_contract()
     {
         kernel_fail("ginux: controller framebuffer/input contract invalid\r\n");
     }
@@ -564,7 +586,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     serial_write("ginux: user-mode instruction prevention active\r\n");
     serial_write("ginux: null and bidirectional stack guard pages active\r\n");
     if !cfg!(feature = "verification-boot") {
-        serial_write_raw(b"ginux: memory protections ready\r\n");
+        serial_write_early(b"ginux: memory protections ready\r\n");
     }
 
     let Some(platform) = arch::x86_64::acpi::discover(
@@ -1159,7 +1181,8 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         kernel_fail("ginux: physical frame allocation test failed\r\n");
     }
     if !cfg!(feature = "verification-boot") {
-        serial_write_raw(b"ginux: memory manager ready\r\n");
+        serial_write_early(b"ginux: memory manager ready\r\n");
+        framebuffer_console::boot_job(b"memory", 1, 4, b"started");
     }
     serial_write("\r\nginux: physical frame allocator active");
     serial_write("\r\nginux: reclaimed boot-service frames: ");
@@ -1642,7 +1665,8 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         kernel_fail("\r\nginux: persistent virtio volume transaction failed\r\n");
     };
     if !cfg!(feature = "verification-boot") {
-        serial_write_raw(b"ginux: boot devices ready\r\n");
+        serial_write_early(b"ginux: boot devices ready\r\n");
+        framebuffer_console::boot_job(b"devices", 2, 4, b"finished");
     }
     serial_write("\r\nginux: generation-owned virtio DMA frame allocated");
     serial_write("\r\nginux: malformed virtio queue geometry rejected");
@@ -1844,6 +1868,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     let Some(graphics_image) = native_elf::inspect(graphics_service) else {
         kernel_fail("ginux: graphical controller service ELF invalid\r\n");
     };
+    framebuffer_console::shutdown();
     if graphics_image.bytes.len() != graphics_service.len()
         || graphics_image.entry == 0
         || graphics_image.segments.iter().flatten().count() != 3
@@ -1883,7 +1908,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     }
     serial_write("ginux: bounded OCI rootfs unpack policy verified\r\n");
     if !cfg!(feature = "verification-boot") {
-        serial_write_raw(b"ginux: control runtime ready\r\n");
+        serial_write_early(b"ginux: control runtime ready\r\n");
     }
     if !cfg!(feature = "verification-boot") {
         if !scheduler::initialize_control_runtime(control_plane) {
@@ -3317,6 +3342,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         serial_write("\r\nginux: native network service started without boot capabilities");
         serial_write("\r\nginux: native network service exited through lifecycle ABI v0");
         serial_write("\r\nginux: native network service address space retired cleanly");
+        framebuffer_console::shutdown();
         if !address_space::verify_native_graphics_service(&graphics_image) {
             kernel_fail("\r\nginux: graphical controller runtime invariant failed\r\n");
         }
@@ -4017,7 +4043,8 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     if !controller_devices::initialize_hardware_input() {
         kernel_fail("ginux: PS/2 keyboard and pointer initialization failed\r\n");
     }
-    serial_write_raw(b"ginux: platform, security, devices, and runtime ready\r\n");
+    serial_write_early(b"ginux: platform, security, devices, and runtime ready\r\n");
+    framebuffer_console::boot_job(b"kernel", 3, 4, b"finished");
     serial_write("ginux: persistent storage ");
     serial_write(match host_volume.disposition {
         volume::HostVolumeDisposition::Initialized => "initialized",
@@ -4043,6 +4070,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         serial_write("ginux: OCI cache catalog rejected; cached layers will not be trusted\r\n");
     }
     serial_write_elapsed("ginux: timing boot-to-controller: ", kernel_boot_started);
+    framebuffer_console::boot_job(b"controller", 4, 4, b"started");
     let mut controller_recovery_attempts = 0_u8;
     let mut controller_launch_announced = false;
     'managed: loop {
@@ -4053,6 +4081,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
             serial_write("\r\nginux: launching embedded controller in ring 3\r\n");
             controller_launch_announced = true;
         }
+        framebuffer_console::shutdown();
         let controller_completed = address_space::run_installed_interactive_controller();
         HOST_CONTROL.background_domain_output.store(
             arch::x86_64::cpu::detached_container_lifecycle_pending(),
@@ -4583,12 +4612,227 @@ fn summarize_memory(boot_info: &BootInfo) -> MemorySummary {
     summary
 }
 
+fn append_bytes(buffer: &mut [u8], length: &mut usize, bytes: &[u8]) {
+    for byte in bytes.iter().copied() {
+        if *length < buffer.len() {
+            buffer[*length] = byte;
+            *length += 1;
+        }
+    }
+}
+
+fn append_decimal(buffer: &mut [u8], length: &mut usize, mut value: u64) {
+    let mut digits = [0_u8; 20];
+    let mut count = 0;
+    loop {
+        digits[count] = b'0' + (value % 10) as u8;
+        count += 1;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    while count != 0 {
+        count -= 1;
+        append_bytes(buffer, length, &[digits[count]]);
+    }
+}
+
+fn parse_hex(bytes: &[u8]) -> Option<u64> {
+    let mut value = 0_u64;
+    for byte in bytes.iter().copied() {
+        let digit = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'f' => byte - b'a' + 10,
+            b'A'..=b'F' => byte - b'A' + 10,
+            _ => continue,
+        };
+        value = value.checked_mul(16)?.checked_add(u64::from(digit))?;
+    }
+    Some(value)
+}
+
+fn debug_print(bytes: &[u8]) {
+    framebuffer_console::write(bytes);
+    serial_write_raw(bytes);
+}
+
+struct PanicSiteInfo {
+    file: &'static str,
+    line: u32,
+}
+
+#[cfg(not(feature = "no-panic-source-map"))]
+fn panic_site(message: &str) -> Option<PanicSiteInfo> {
+    panic_sites::PANIC_SITES
+        .iter()
+        .find(|site| {
+            let key = site.message.strip_suffix("\\r\\n").unwrap_or(site.message);
+            message.contains(key)
+        })
+        .map(|site| PanicSiteInfo {
+            file: site.file,
+            line: site.line,
+        })
+}
+
+#[cfg(feature = "no-panic-source-map")]
+fn panic_site(_message: &str) -> Option<PanicSiteInfo> {
+    None
+}
+
+fn kernel_debugger() -> ! {
+    loop {
+        let mut line = [0_u8; 96];
+        let mut length = 0;
+        while length < line.len() {
+            let byte = serial_read_byte_blocking();
+            if byte == b'\n' {
+                break;
+            }
+            if byte != b'\r' {
+                line[length] = byte;
+                length += 1;
+            }
+        }
+        let command = &line[..length];
+        if command.starts_with(b"help") {
+            debug_print(
+                b"debugger: help | regs | bt | mem <hex> <hex> | sym <text> | dom | bp <hex> | continue | reboot\r\n",
+            );
+        } else if command.starts_with(b"regs") {
+            let mut buffer = [0_u8; 128];
+            let mut used = 0;
+            append_bytes(&mut buffer, &mut used, b"debugger: TSC=");
+            append_decimal(
+                &mut buffer,
+                &mut used,
+                arch::x86_64::timer::timestamp_counter(),
+            );
+            append_bytes(
+                &mut buffer,
+                &mut used,
+                b"; saved RIP/RSP unavailable without trap frame\r\n",
+            );
+            debug_print(&buffer[..used]);
+        } else if command.starts_with(b"bt") || command.starts_with(b"stack") {
+            debug_print(b"debugger: backtrace unavailable: kernel has no unwind metadata\r\n");
+        } else if command.starts_with(b"mem") {
+            let mut words = command
+                .split(|byte| *byte == b' ')
+                .filter(|part| !part.is_empty());
+            words.next();
+            let address = words.next().and_then(parse_hex);
+            let count = words.next().and_then(parse_hex).unwrap_or(4).min(64);
+            match address {
+                Some(address)
+                    if address.checked_add(count).is_some_and(|end| {
+                        end <= arch::x86_64::paging::INITIAL_IDENTITY_LIMIT as u64
+                    }) =>
+                {
+                    let mut buffer = [0_u8; 256];
+                    let mut used = 0;
+                    append_bytes(&mut buffer, &mut used, b"debugger: mem ");
+                    append_decimal(&mut buffer, &mut used, address);
+                    append_bytes(&mut buffer, &mut used, b":");
+                    for offset in (0..count).step_by(4) {
+                        // SAFETY: the address range was checked against the
+                        // identity-mapped physical limit before this read.
+                        let value =
+                            unsafe { core::ptr::read_volatile((address + offset) as *const u32) };
+                        append_bytes(&mut buffer, &mut used, b" ");
+                        append_decimal(&mut buffer, &mut used, u64::from(value));
+                    }
+                    append_bytes(&mut buffer, &mut used, b"\r\n");
+                    debug_print(&buffer[..used]);
+                }
+                _ => debug_print(b"debugger: mem requires a bounded identity-mapped address\r\n"),
+            }
+        } else if command.starts_with(b"sym") {
+            let mut needle = [0_u8; 64];
+            let mut needle_len = 0;
+            for byte in command[3..].iter().copied() {
+                if needle_len == 0 && byte == b' ' {
+                    continue;
+                }
+                if needle_len < needle.len() {
+                    needle[needle_len] = byte;
+                    needle_len += 1;
+                }
+            }
+            let needle = &needle[..needle_len];
+            match panic_sites::PANIC_SITES.iter().find(|site| {
+                needle.is_empty()
+                    || site
+                        .message
+                        .as_bytes()
+                        .windows(needle.len())
+                        .any(|window| window == needle)
+            }) {
+                Some(site) => {
+                    let mut buffer = [0_u8; 256];
+                    let mut used = 0;
+                    append_bytes(&mut buffer, &mut used, b"debugger: symbol ");
+                    append_bytes(&mut buffer, &mut used, site.file.as_bytes());
+                    append_bytes(&mut buffer, &mut used, b":");
+                    append_decimal(&mut buffer, &mut used, u64::from(site.line));
+                    append_bytes(&mut buffer, &mut used, b"\r\n");
+                    debug_print(&buffer[..used]);
+                }
+                None => debug_print(b"debugger: symbol not found\r\n"),
+            }
+        } else if command.starts_with(b"dom") {
+            debug_print(
+                b"debugger: domain inspection unavailable without a live scheduler context\r\n",
+            );
+        } else if command.starts_with(b"bp") {
+            debug_print(b"debugger: breakpoints require trap integration and are unavailable\r\n");
+        } else if command.starts_with(b"continue") {
+            loop {
+                core::hint::spin_loop();
+            }
+        } else if command.starts_with(b"reboot") {
+            let reset = RESET_SYSTEM.load(Ordering::Relaxed);
+            if reset != 0 {
+                // SAFETY: the firmware reset entry was validated during boot.
+                unsafe {
+                    let reset_system: ResetSystem = core::mem::transmute(reset);
+                    reset_system(EFI_RESET_COLD, EFI_SUCCESS, 0, core::ptr::null());
+                }
+            }
+            loop {
+                core::hint::spin_loop();
+            }
+        } else {
+            debug_print(b"debugger: unknown command; type help\r\n");
+        }
+    }
+}
+
 fn kernel_fail(message: &str) -> ! {
+    framebuffer_console::enter_panic();
+    debug_print(message.as_bytes());
+    debug_print(b"ginux: crash dump begins\r\n");
+    debug_print(b"ginux: what failed: see panic line above\r\n");
+    let mut buffer = [0_u8; 256];
+    let mut used = 0;
+    match panic_site(message) {
+        Some(site) => {
+            append_bytes(&mut buffer, &mut used, b"ginux: source: ");
+            append_bytes(&mut buffer, &mut used, site.file.as_bytes());
+            append_bytes(&mut buffer, &mut used, b":");
+            append_decimal(&mut buffer, &mut used, u64::from(site.line));
+        }
+        None => append_bytes(&mut buffer, &mut used, b"ginux: source: unknown panic site"),
+    }
+    append_bytes(&mut buffer, &mut used, b"\r\n");
+    debug_print(&buffer[..used]);
+    debug_print(b"ginux: severity: !!!!!!\r\n");
+    debug_print(b"ginux: end of kernel panic\r\n");
+    debug_print(b"ginux: kernel debugger ready; type help\r\n");
     serial_write_raw(message.as_bytes());
     serial_write_raw(b"GINUX_KERNEL_PANIC\r\n");
-    loop {
-        core::hint::spin_loop();
-    }
+    kernel_debugger();
 }
 
 fn serial_init() {
@@ -4609,6 +4853,7 @@ fn serial_write(message: &str) {
 }
 
 pub(crate) fn serial_write_bytes(bytes: &[u8]) {
+    framebuffer_console::write(bytes);
     if !cfg!(feature = "verification-boot")
         && !HOST_CONTROL.operator_console_ready.load(Ordering::Acquire)
     {
@@ -4625,6 +4870,7 @@ pub(crate) fn serial_write_bytes(bytes: &[u8]) {
 }
 
 pub(crate) fn serial_write_early(bytes: &[u8]) {
+    framebuffer_console::write(bytes);
     serial_write_raw(bytes);
 }
 
