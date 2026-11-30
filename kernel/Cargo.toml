@@ -11,6 +11,7 @@ verification-boot = []
 linux-boot-profile = []
 no-panic-source-map = []
 panic-probe = []
+utf8-test = []
 
 [lib]
 path = "src/lib.rs"

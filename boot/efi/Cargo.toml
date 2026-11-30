@@ -10,6 +10,7 @@ default = []
 verification-boot = ["ginux-kernel/verification-boot"]
 linux-boot-profile = ["ginux-kernel/linux-boot-profile"]
 panic-probe = ["ginux-kernel/panic-probe"]
+utf8-test = ["ginux-kernel/utf8-test"]
 
 [[bin]]
 name = "ginux-boot"

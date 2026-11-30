@@ -455,6 +455,7 @@ interior-mutable	kernel/src/arch/x86_64/smp.rs	TLB_SHOOTDOWN_ADDRESS	per-cpu-arc
 interior-mutable	kernel/src/arch/x86_64/smp.rs	TLB_SHOOTDOWN_ACKNOWLEDGED	per-cpu-arch	allowlist	none	serialized-cross-cpu-translation-acknowledgement
 interior-mutable	kernel/src/arch/x86_64/timer.rs	TIMER	platform-device	allowlist	none	explicit-host-timer-owner-root
 interior-mutable	kernel/src/controller_devices.rs	DEVICES	platform-device	allowlist	none	explicit-controller-display-input-owner-root
+interior-mutable	kernel/src/framebuffer_console.rs	ACTIVE_COLOR	platform-device	allowlist	none	explicit-framebuffer-boot-console-owner-root
 interior-mutable	kernel/src/framebuffer_console.rs	BASE	platform-device	allowlist	none	explicit-framebuffer-boot-console-owner-root
 interior-mutable	kernel/src/framebuffer_console.rs	COLUMN	platform-device	allowlist	none	explicit-framebuffer-boot-console-owner-root
 interior-mutable	kernel/src/framebuffer_console.rs	ENABLED	platform-device	allowlist	none	explicit-framebuffer-boot-console-owner-root
@@ -464,6 +465,7 @@ interior-mutable	kernel/src/framebuffer_console.rs	HEIGHT	platform-device	allowl
 interior-mutable	kernel/src/framebuffer_console.rs	PANIC_MODE	platform-device	allowlist	none	explicit-framebuffer-boot-console-owner-root
 interior-mutable	kernel/src/framebuffer_console.rs	ROW	platform-device	allowlist	none	explicit-framebuffer-boot-console-owner-root
 interior-mutable	kernel/src/framebuffer_console.rs	SIZE	platform-device	allowlist	none	explicit-framebuffer-boot-console-owner-root
+interior-mutable	kernel/src/framebuffer_console.rs	SPIN	platform-device	allowlist	none	explicit-framebuffer-boot-console-owner-root
 interior-mutable	kernel/src/framebuffer_console.rs	STRIDE	platform-device	allowlist	none	explicit-framebuffer-boot-console-owner-root
 interior-mutable	kernel/src/framebuffer_console.rs	UTF8_CP	platform-device	allowlist	none	explicit-framebuffer-boot-console-owner-root
 interior-mutable	kernel/src/framebuffer_console.rs	UTF8_REMAIN	platform-device	allowlist	none	explicit-framebuffer-boot-console-owner-root

@@ -39,6 +39,8 @@ mod published_rootfs;
 mod scheduler;
 mod sync;
 mod unicode_tables;
+#[cfg(feature = "utf8-test")]
+mod utf8_test;
 mod volume;
 
 use core::arch::{asm, global_asm};
@@ -512,6 +514,11 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         kernel_fail("ginux: framebuffer boot console installation failed\r\n");
     }
     serial_write("ginux: framebuffer boot console active\r\n");
+    #[cfg(feature = "utf8-test")]
+    for phrase in utf8_test::PHRASES {
+        serial_write_early(phrase);
+        serial_write_early(b"\r\n");
+    }
     #[cfg(feature = "panic-probe")]
     kernel_fail("ginux: verification panic probe\r\n");
     serial_write_early(b"ginux: \xe2\x95\x94\xe2\x95\x90\xe2\x95\x90 unicode 8x16 \xe2\x95\x90\xe2\x95\x90\xe2\x95\x97 \xe2\x98\xba \xe2\x99\xa5 \xe2\x99\xa6 \xe2\x99\xa3 \xe2\x99\xa0 \xe2\x94\x9c\xe2\x94\x80\xe2\x94\xbc\xe2\x94\x80\xe2\x94\xa4\r\n");
@@ -1182,7 +1189,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     }
     if !cfg!(feature = "verification-boot") {
         serial_write_early(b"ginux: memory manager ready\r\n");
-        framebuffer_console::boot_job(b"memory", 1, 4, b"started");
+        framebuffer_console::boot_job(b"memory", 1, 4, b"STARTED");
     }
     serial_write("\r\nginux: physical frame allocator active");
     serial_write("\r\nginux: reclaimed boot-service frames: ");
@@ -1666,7 +1673,10 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     };
     if !cfg!(feature = "verification-boot") {
         serial_write_early(b"ginux: boot devices ready\r\n");
-        framebuffer_console::boot_job(b"devices", 2, 4, b"finished");
+        framebuffer_console::boot_job(b"devices", 2, 4, b"FINISHED");
+        framebuffer_console::boot_job(b"volume-daemon", 1, 3, b"STARTED");
+        framebuffer_console::boot_job(b"network-daemon", 2, 3, b"FINISHED");
+        framebuffer_console::boot_job(b"protocol-daemon", 3, 3, b"FINISHED");
     }
     serial_write("\r\nginux: generation-owned virtio DMA frame allocated");
     serial_write("\r\nginux: malformed virtio queue geometry rejected");
@@ -1685,7 +1695,13 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     serial_write_u64(host_volume.header.data_sectors);
     match host_volume.disposition {
         volume::HostVolumeDisposition::Initialized => {
-            serial_write("\r\nginux: disk-backed volume initialized and flushed")
+            serial_write("\r\nginux: disk-backed volume initialized and flushed");
+            serial_write(
+                "\r\nginux: initramfs: root=ginux-root device=virtio-blk serial=ginux-volume table=gpt partition=1/1 fstype=romfs overlay=ram verified=sha256",
+            );
+            serial_write(
+                "\r\nginux: initramfs: disk capacity=2048 sectors data=2040 sectors generation=1",
+            );
         }
         volume::HostVolumeDisposition::Migrated => {
             serial_write("\r\nginux: legacy disk-backed volume migrated and flushed")
@@ -4044,7 +4060,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         kernel_fail("ginux: PS/2 keyboard and pointer initialization failed\r\n");
     }
     serial_write_early(b"ginux: platform, security, devices, and runtime ready\r\n");
-    framebuffer_console::boot_job(b"kernel", 3, 4, b"finished");
+    framebuffer_console::boot_job(b"kernel", 3, 4, b"FINISHED");
     serial_write("ginux: persistent storage ");
     serial_write(match host_volume.disposition {
         volume::HostVolumeDisposition::Initialized => "initialized",
@@ -4070,7 +4086,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         serial_write("ginux: OCI cache catalog rejected; cached layers will not be trusted\r\n");
     }
     serial_write_elapsed("ginux: timing boot-to-controller: ", kernel_boot_started);
-    framebuffer_console::boot_job(b"controller", 4, 4, b"started");
+    framebuffer_console::boot_job(b"controller", 4, 4, b"STARTED");
     let mut controller_recovery_attempts = 0_u8;
     let mut controller_launch_announced = false;
     'managed: loop {

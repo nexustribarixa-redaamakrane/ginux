@@ -17,6 +17,9 @@ const MIN_COLUMNS: u32 = 40;
 const MIN_ROWS: u32 = 20;
 const TEXT_COLOR: u32 = 0xd7_de_e7;
 const BACKGROUND: u32 = 0x00_00_00_00;
+const GREEN: u32 = 0x00_ff_00;
+const RED: u32 = 0xff_00_00;
+const GREY: u32 = 0x80_80_80;
 
 #[derive(Clone, Copy)]
 struct ConsoleInfo {
@@ -33,6 +36,8 @@ static PANIC_MODE: AtomicBool = AtomicBool::new(false);
 static FROZEN: AtomicBool = AtomicBool::new(false);
 static UTF8_CP: AtomicU32 = AtomicU32::new(0);
 static UTF8_REMAIN: AtomicU32 = AtomicU32::new(0);
+static ACTIVE_COLOR: AtomicU32 = AtomicU32::new(TEXT_COLOR);
+static SPIN: AtomicU32 = AtomicU32::new(0);
 static BASE: AtomicU64 = AtomicU64::new(0);
 static SIZE: AtomicU32 = AtomicU32::new(0);
 static WIDTH: AtomicU32 = AtomicU32::new(0);
@@ -224,7 +229,12 @@ fn draw_codepoint(codepoint: u32, x: u32, y: u32, info: &ConsoleInfo) {
     for (row, row_bits) in bits.iter().copied().enumerate() {
         for column in 0..console_font::GLYPH_WIDTH {
             if row_bits & (1_u8 << (console_font::GLYPH_WIDTH - 1 - column)) != 0 {
-                let _ = put_pixel(info, x + column as u32, y + row as u32, TEXT_COLOR);
+                let _ = put_pixel(
+                    info,
+                    x + column as u32,
+                    y + row as u32,
+                    ACTIVE_COLOR.load(Ordering::Relaxed),
+                );
             }
         }
     }
@@ -402,16 +412,28 @@ fn timestamp_ms() -> u64 {
 }
 
 fn line_prefix(info: &ConsoleInfo, tag: &[u8], severity: usize) {
+    let color = if tag == b"[FAILED]" {
+        RED
+    } else if tag == b"[STARTED]" || tag == b"[FINISHED]" {
+        GREEN
+    } else if tag == b"[STARTUP]" {
+        GREY
+    } else {
+        TEXT_COLOR
+    };
+    ACTIVE_COLOR.store(color, Ordering::Relaxed);
     put_ascii(info, b'[');
     put_decimal(info, timestamp_ms());
     draw_text(info, b"] ");
     draw_text(info, tag);
-    for _ in 0..severity {
-        put_ascii(info, b'!');
-    }
     if severity != 0 {
-        put_ascii(info, b' ');
+        ACTIVE_COLOR.store(RED, Ordering::Relaxed);
+        for _ in 0..severity {
+            put_ascii(info, b'!');
+        }
+        ACTIVE_COLOR.store(color, Ordering::Relaxed);
     }
+    draw_text(info, b" ");
 }
 
 fn classify(bytes: &[u8]) -> (&'static [u8], usize) {
@@ -423,13 +445,13 @@ fn classify(bytes: &[u8]) -> (&'static [u8], usize) {
     let text = &lowered[..limit];
     let contains = |needle: &[u8]| text.windows(needle.len()).any(|window| window == needle);
     if contains(b"panic") || contains(b"kernel_fail") {
-        (b"[fail]", 6)
+        (b"[FAILED]", 6)
     } else if contains(b"fail") || contains(b"invalid") || contains(b"corrupt") {
-        (b"[fail]", 3)
+        (b"[FAILED]", 3)
     } else if contains(b"reject") || contains(b"denied") || contains(b"unsupported") {
-        (b"[fail]", 2)
+        (b"[FAILED]", 2)
     } else if contains(b"launch") || contains(b"start") || contains(b"begin") {
-        (b"[started]", 0)
+        (b"[STARTED]", 0)
     } else if contains(b"ready")
         || contains(b"validat")
         || contains(b"initial")
@@ -437,9 +459,9 @@ fn classify(bytes: &[u8]) -> (&'static [u8], usize) {
         || contains(b"active")
         || contains(b"flush")
     {
-        (b"[finished]", 0)
+        (b"[FINISHED]", 0)
     } else {
-        (b"[info]", 0)
+        (b"[INFO]", 0)
     }
 }
 
@@ -477,9 +499,16 @@ pub(crate) fn boot_job(name: &[u8], step: u32, total: u32, status: &[u8]) {
         return;
     };
     line_prefix(&info, b"[startup]", 0);
-    draw_text(&info, b"[job] ");
+    let spinner = b"|/-\\"[(SPIN.load(Ordering::Relaxed) % 4) as usize];
+    SPIN.store(
+        SPIN.load(Ordering::Relaxed).wrapping_add(1),
+        Ordering::Relaxed,
+    );
+    draw_text(&info, b"[");
+    put_ascii(&info, spinner);
+    draw_text(&info, b"] [job] ");
     draw_text(&info, name);
-    draw_text(&info, b"] [step ");
+    draw_text(&info, b" [step ");
     put_decimal(&info, u64::from(step));
     draw_text(&info, b"/");
     put_decimal(&info, u64::from(total));
