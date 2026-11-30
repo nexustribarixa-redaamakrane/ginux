@@ -12,21 +12,22 @@
 - Track root: `hdae/plasma/`
 - Branch: `ginux` in `nexustribarixa-redaamakrane/ginux` (fork)
 - Base commit: `4d4a53bbcc09b16e56aa5eb671ac815f16f2b82f` (`bootable-kernel-final`)
-- Active gate: none. Gates 1-6 accepted; Gates 1-2 committed/pushed
-  (`540ab171`, `1c3318e1`), Gates 3-6 recorded in `gates-done/` but uncommitted.
-- Status: Gate 4 structured console, panic dump/debugger; Gate 5 IBM VGA 8x16
-  Unicode font; Gate 6 Unicode 18.0 console algorithms. Final `make check` and
-  `make build` both exit 0 with the normal (non-probe) kernel image restored.
-- Last evidence: boot PPM/PNG frames show text -> black -> verification panel ->
-  final GUI; induced panic shows source `lib.rs:516`, severity markers, end
-  marker, debugger prompt, and real `help`/`regs` output; `make check` and
-  `make build` exit 0.
-- Open decisions or limitations: only `help` and `regs` debugger commands were
-  exercised; Gate 5 coverage/licensing and Gate 6 algorithm approximations are
-  accepted limitations; Gate 2's corrupt-media `make test` subtest remains
-  deferred; no upstream endorsement is claimed.
-- Exact next action: obtain commit/push authorization for the accumulated
-  Gates 3-6 changes.
+- Active gate: none. This is non-gate maintenance. Gates 1-6 are accepted;
+  Gates 1-2 and Gates 3-6 are committed and pushed (`540ab171`, `1c3318e1`,
+  `58c43fda`, `1277f6c6`).
+- Status: post-Gate 6 console work added spaced/colored tags, spinner job
+  lines, initramfs/daemon boot messages, a UTF-8 test corpus, and a regenerated
+  8x16 font using the IBM VGA OTB for authentic Hebrew glyphs. All changes are
+  uncommitted; normal kernel image restored.
+- Last evidence: `make check` and `make build` exit 0; `utf8-test` boot capture
+  renders the multi-language corpus with green/red/grey tags and spinner job
+  lines; Hebrew comes from `BmPlus_IBM_VGA_8x16.otb` at correct 8x16 size.
+- Open decisions or limitations: Arabic/Indic/CJK/Tai glyphs are still
+  rasterized from Noto/DejaVu or synthetic and remain imperfect; source-map
+  licensing and Unicode approximations from Gates 5/6 stand; no commit
+  authorization given for the current maintenance changes.
+- Exact next action: obtain commit/push authorization for the current
+  maintenance changes, or direct further glyph work.
 
 ## Governing outcome
 
