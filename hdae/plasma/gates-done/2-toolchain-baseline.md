@@ -1,6 +1,6 @@
 # Gate 2: Reproducible toolchain and truthful baseline
 
-> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/main/docs/FORK-NOTICE.md).
 
 ## Goal
 
@@ -145,13 +145,13 @@ between the recorded `make test` failure and the legacy ledger's claimed pass.
 
 ## Delivery strategy
 
-- Working branch: `ginux` in `nexustribarixa-redaamakrane/ginux`.
+- Working branch: `main` in `nexustribarixa-redaamakrane/ginux`.
 - Intended base: none.
 - Pull request: not intended.
 - Planned commits: one coherent `build(plasma): establish reproducible baseline`
   commit containing evidence and status updates, only when authorized.
-- Actual commits: the Gate 2 baseline commit on branch `ginux` (see git log),
-  pushed to `fork/ginux` with upstream tracking set.
+- Actual commits: the Gate 2 baseline commit on branch `main` (see git log),
+  pushed to `fork/main` with upstream tracking set.
 
 ## Review policy and outcome
 

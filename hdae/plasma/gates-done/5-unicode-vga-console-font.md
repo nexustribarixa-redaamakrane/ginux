@@ -62,7 +62,7 @@ console renderer.
 
 ## Decisions and limitations
 
-- Checkpoint review on branch `ginux`; no upstream pull request.
+- Checkpoint review on branch `main`; no upstream pull request.
 - Codepoints absent from all source fonts render as `?`; this is explicit and
   not a fake glyph. The full "Plus" Unicode list in the request is therefore
   only partially covered.
@@ -72,7 +72,7 @@ console renderer.
 
 ## Delivery strategy
 
-- Working branch: `ginux`; no pull request.
+- Working branch: `main`; no pull request.
 - Planned commit: `kernel(plasma): add Unicode 8x16 console font`.
 - Actual commits: pending.
 

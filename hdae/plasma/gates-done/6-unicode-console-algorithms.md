@@ -63,7 +63,7 @@ confusable marking.
 
 ## Decisions and limitations
 
-- Checkpoint on branch `ginux`; no upstream pull request.
+- Checkpoint on branch `main`; no upstream pull request.
 - Single-codepoint NFKC is an approximation of full UAX #15; canonical
   reordering and recomposition are not applied.
 - UAX #9 support is basic RTL-run reversal, not full bidirectional resolution.
@@ -73,7 +73,7 @@ confusable marking.
 
 ## Delivery strategy
 
-- Working branch: `ginux`; no pull request.
+- Working branch: `main`; no pull request.
 - Planned commit: `kernel(plasma): add Unicode console algorithms`.
 - Actual commits: pending.
 

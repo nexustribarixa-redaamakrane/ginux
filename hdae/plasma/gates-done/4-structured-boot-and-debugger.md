@@ -99,7 +99,7 @@ build-time source lookup, and an extended keyboard-driven kernel debugger.
 
 ## Decisions and limitations
 
-- Review policy: checkpoint. Branch `ginux`; no upstream pull request.
+- Review policy: checkpoint. branch `main`; no upstream pull request.
 - Source lookup is embedded at build time; no runtime external file.
 - The disable flag for the source map was not added as a separate build
   feature; the lookup table is always compiled in. This is a deviation from
@@ -112,7 +112,7 @@ build-time source lookup, and an extended keyboard-driven kernel debugger.
 
 ## Delivery strategy
 
-- Working branch: `ginux` in `nexustribarixa-redaamakrane/ginux`.
+- Working branch: `main` in `nexustribarixa-redaamakrane/ginux`.
 - Intended base: none.
 - Pull request: not intended.
 - Planned commits: coherent `kernel(plasma): ...` commits at logical boundaries.

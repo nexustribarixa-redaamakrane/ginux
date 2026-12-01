@@ -1,6 +1,6 @@
 # HDAE Plasma Track Status
 
-> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/main/docs/FORK-NOTICE.md).
 
 ## Recovery checkpoint
 
@@ -10,7 +10,7 @@
 - Reload after context shift: required
 - Active track: independent standalone-kernel KDE Plasma 6 track
 - Track root: `hdae/plasma/`
-- Branch: `ginux` in `nexustribarixa-redaamakrane/ginux` (fork)
+- Branch: `main` in `nexustribarixa-redaamakrane/ginux` (fork)
 - Base commit: `4d4a53bbcc09b16e56aa5eb671ac815f16f2b82f` (`bootable-kernel-final`)
 - Active gate: none. This is non-gate maintenance. Gates 1-6 are accepted;
   Gates 1-2 and Gates 3-6 are committed and pushed (`540ab171`, `1c3318e1`,
@@ -25,8 +25,8 @@
 - Open decisions or limitations: removed scripts render as `?`; PUA conlang
   registry still pending; source-map licensing and Unicode approximations from
   Gates 5/6 stand; no commit authorization for this round.
-- Exact next action: obtain commit/push authorization for this maintenance
-  round, or direct further work.
+- Exact next action: none. The working line is now `main` on the fork, with
+  `fork/ginux` retained as a backup; `origin` (gmkurtzer) is untouched.
 
 ## Governing outcome
 

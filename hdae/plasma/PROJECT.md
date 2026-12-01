@@ -1,10 +1,10 @@
 # Ginux KDE Plasma Track
 
-> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/ginux/docs/FORK-NOTICE.md).
+> **Independent fork notice:** Upstream Ginux (gmkurtzer) stopped developing the standalone kernel and is now a userspace kernel running on Linux. This document belongs to an independent continuation of the original standalone kernel, not the actual upstream Ginux project. See [docs/FORK-NOTICE.md](https://github.com/nexustribarixa-redaamakrane/ginux/blob/main/docs/FORK-NOTICE.md).
 
 ## Status
 
-Charter drafted 2026-11-27 on branch `ginux` at base commit
+Charter drafted 2026-11-27 on branch `main` at base commit
 `4d4a53bbcc09b16e56aa5eb671ac815f16f2b82f` (`bootable-kernel-final`).
 This is an **independent continuation of the original standalone Ginux
 kernel**. It is not the upstream Ginux direction and claims no upstream

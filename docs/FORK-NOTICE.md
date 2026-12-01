@@ -2,7 +2,7 @@
 
 ## Scope of this repository
 
-This repository, and specifically the `ginux` branch, is an **independent
+This repository, and specifically the `main` branch, is an **independent
 continuation of the original standalone Ginux kernel**. It is maintained by
 `nexustribarixa-redaamakrane` in the fork
 `nexustribarixa-redaamakrane/ginux`.
@@ -59,7 +59,7 @@ operating system, and not a claim of upstream approval.
 - **"Upstream Ginux"** or **"current Ginux"** means the userspace-kernel project
   at <https://github.com/gmkurtzer/ginux>.
 - **"This fork"** or **"this branch"** means the independent continuation in
-  `nexustribarixa-redaamakrane/ginux` on branch `ginux`.
+  `nexustribarixa-redaamakrane/ginux` on branch `main`.
 
 No statement in this repository should be read as a claim that this fork is the
 actual current Ginux kernel or that upstream endorses it. For authoritative

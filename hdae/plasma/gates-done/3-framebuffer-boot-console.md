@@ -78,11 +78,11 @@ rather than a blank screen.
 
 - Human chose boot-only console with the controller GUI taking over afterward;
   this keeps the change additive and avoids regressing existing functionality.
-- This gate is on branch `ginux`; no pull request is intended toward upstream.
+- This gate is on branch `main`; no pull request is intended toward upstream.
 
 ## Delivery strategy
 
-- Working branch: `ginux` in `nexustribarixa-redaamakrane/ginux`.
+- Working branch: `main` in `nexustribarixa-redaamakrane/ginux`.
 - Intended base: none; this branch is the independent line.
 - Pull request: not intended.
 - Planned commits: one coherent `kernel(plasma): add framebuffer boot console`
