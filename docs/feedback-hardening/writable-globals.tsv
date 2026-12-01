@@ -474,6 +474,7 @@ interior-mutable	kernel/src/domain.rs	DOMAIN_RUNTIME	shared-runtime	allowlist	no
 interior-mutable	kernel/src/image_store.rs	IMAGE_STORE	platform-device	allowlist	none	explicit-host-image-store-owner-root
 interior-mutable	kernel/src/initramfs.rs	PUBLISHED_ROOT	platform-device	allowlist	none	explicit-host-initramfs-owner-root
 interior-mutable	kernel/src/ipc.rs	CONTROL_CHANNEL	shared-runtime	allowlist	none	explicit-lifecycle-owner-root
+interior-mutable	kernel/src/lib.rs	BOOT_TSC	platform-device	allowlist	none	explicit-kernel-boot-clock-root
 interior-mutable	kernel/src/lib.rs	HOST_CONTROL	platform-device	allowlist	none	explicit-host-control-owner-root
 interior-mutable	kernel/src/lib.rs	RESET_SYSTEM	platform-device	allowlist	none	explicit-firmware-reset-entry-root
 static-mut	kernel/src/lib.rs	KERNEL_STACK	bootstrap-init	allowlist	none	explicit-bootstrap-kernel-stack-owner-root

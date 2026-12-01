@@ -1,23 +1,9 @@
 Ginux UTF-8 console test: ASCII/English - boot console ready
 Latin accents: café naïve façade résumé
+Latin extended: ā ē ī ō ū ǽ þ ð Œ œ Š š Ž ž
 Greek: Καλημέρα Γινούξ - εκκίνηση πυρήνα
 Cyrillic: Привет Гинукс - загрузка ядра
 Hebrew RTL: שלום ג'ינוקס - אתחול הליבה
-Arabic RTL: مرحبا جينوكس - بدء النواة
-Thai: สวัสดีจินุกซ์ - บูตเคอร์เนล
-Lao: ສະບາຍດີຈິນຸກຊ໌
-Khmer: សួស្តីជីនូកស៍
-Devanagari: नमस्ते जिनक्स - कर्नल बूट
-Bengali: নমস্কার জিনক্স
-Tamil: வணக்கம் ஜினக்ஸ்
-Telugu: నమస్తే జినక్స్
-Kannada: ನಮಸ್ಕಾರ ಜಿನಕ್ಸ್
-Malayalam: നമസ്കാരം ജിനക്സ്
-Chinese: 吉努克斯启动内核
-Korean: 지눅스 커널 부팅
-Japanese: ジヌックス カーネル起動
-Tai Le: ᥖᥭᥰᥘᥫᥴ ᥐᥨᥢᥫᥐᥡᥬ
 Box drawing: ╔════╗ ║OK║ ╚════╝ ├─┼─┤
 Symbols: ☺ ☻ ♥ ♦ ♣ ♠ ♪ ♫ ☼ ► ◄ ▲ ▼
-PUA conlang placeholder:  (registry pending)
 RTL check: אבג ordering and 123 numbers

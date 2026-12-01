@@ -72,6 +72,7 @@ static HOST_CONTROL: HostControlOwner = HostControlOwner {
     persisted_oci_catalog: UnsafeCell::new([0; ginux_oci_cache::ENCODED_SIZE]),
 };
 static RESET_SYSTEM: AtomicU64 = AtomicU64::new(0);
+static BOOT_TSC: AtomicU64 = AtomicU64::new(0);
 const EFI_RESET_SHUTDOWN: u32 = 2;
 const EFI_RESET_COLD: u32 = 0;
 const EFI_SUCCESS: usize = 0;
@@ -210,6 +211,7 @@ pub unsafe extern "sysv64" fn kernel_entry(boot_info: *const BootInfo) -> ! {
 
 unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     let kernel_boot_started = arch::x86_64::timer::timestamp_counter();
+    BOOT_TSC.store(kernel_boot_started, Ordering::Relaxed);
     serial_init();
     serial_write_early(b"ginux: booting\r\n");
     serial_write("ginux: kernel entered after ExitBootServices\r\n");

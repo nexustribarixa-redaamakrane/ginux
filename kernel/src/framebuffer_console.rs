@@ -403,12 +403,25 @@ fn put_decimal(info: &ConsoleInfo, mut value: u64) {
     }
 }
 
-fn timestamp_ms() -> u64 {
-    let ticks = crate::arch::x86_64::timer::timestamp_counter();
-    match crate::arch::x86_64::timer::monotonic_frequency() {
-        Some(frequency) if frequency != 0 => ticks.saturating_mul(1000) / frequency,
-        _ => ticks,
+fn write_boot_time(info: &ConsoleInfo) {
+    let elapsed = crate::arch::x86_64::timer::timestamp_counter()
+        .saturating_sub(crate::BOOT_TSC.load(Ordering::Relaxed));
+    let frequency = crate::arch::x86_64::timer::monotonic_frequency().unwrap_or(1_000_000_000);
+    let frequency = frequency.max(1);
+    let seconds = elapsed / frequency;
+    let fraction = (elapsed % frequency).saturating_mul(10_000_000) / frequency;
+    put_ascii(info, b'[');
+    put_decimal(info, seconds);
+    put_ascii(info, b'.');
+    let mut divisor = 1_000_000_u64;
+    for _ in 0..7 {
+        put_ascii(
+            info,
+            b'0' + u8::try_from((fraction / divisor) % 10).unwrap_or(0),
+        );
+        divisor /= 10;
     }
+    draw_text(info, b"] ");
 }
 
 fn line_prefix(info: &ConsoleInfo, tag: &[u8], severity: usize) {
@@ -422,9 +435,7 @@ fn line_prefix(info: &ConsoleInfo, tag: &[u8], severity: usize) {
         TEXT_COLOR
     };
     ACTIVE_COLOR.store(color, Ordering::Relaxed);
-    put_ascii(info, b'[');
-    put_decimal(info, timestamp_ms());
-    draw_text(info, b"] ");
+    write_boot_time(info);
     draw_text(info, tag);
     if severity != 0 {
         ACTIVE_COLOR.store(RED, Ordering::Relaxed);
@@ -490,6 +501,7 @@ pub(crate) fn write(bytes: &[u8]) {
     if COLUMN.load(Ordering::Relaxed) == 0 {
         let (tag, severity) = classify(payload);
         line_prefix(&info, tag, severity);
+        ACTIVE_COLOR.store(TEXT_COLOR, Ordering::Relaxed);
     }
     draw_text(&info, payload);
 }
@@ -499,6 +511,7 @@ pub(crate) fn boot_job(name: &[u8], step: u32, total: u32, status: &[u8]) {
         return;
     };
     line_prefix(&info, b"[startup]", 0);
+    ACTIVE_COLOR.store(TEXT_COLOR, Ordering::Relaxed);
     let spinner = b"|/-\\"[(SPIN.load(Ordering::Relaxed) % 4) as usize];
     SPIN.store(
         SPIN.load(Ordering::Relaxed).wrapping_add(1),
