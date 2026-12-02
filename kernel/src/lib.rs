@@ -37,6 +37,8 @@ mod panic_sites;
 mod pe;
 mod published_rootfs;
 mod scheduler;
+mod stack_symbols;
+mod stack_trace;
 mod sync;
 mod unicode_tables;
 #[cfg(feature = "utf8-test")]
@@ -130,6 +132,7 @@ ginux_kernel_stack_entry:
     lea rsp, [rip + {stack}]
     add rsp, {stack_size}
     and rsp, -16
+    xor ebp, ebp
     call {kernel_main}
     ud2
 "#,
@@ -4656,6 +4659,25 @@ fn append_decimal(buffer: &mut [u8], length: &mut usize, mut value: u64) {
     }
 }
 
+fn append_hex(buffer: &mut [u8], length: &mut usize, value: u64) {
+    append_bytes(buffer, length, b"0x");
+    let mut shift = 64_u32;
+    let mut started = false;
+    while shift != 0 {
+        shift -= 4;
+        let nibble = ((value >> shift) & 0xf) as u8;
+        if nibble != 0 || started || shift == 0 {
+            started = true;
+            let digit = if nibble < 10 {
+                b'0' + nibble
+            } else {
+                b'a' + nibble - 10
+            };
+            append_bytes(buffer, length, &[digit]);
+        }
+    }
+}
+
 fn parse_hex(bytes: &[u8]) -> Option<u64> {
     let mut value = 0_u64;
     for byte in bytes.iter().copied() {
@@ -4699,6 +4721,60 @@ fn panic_site(_message: &str) -> Option<PanicSiteInfo> {
     None
 }
 
+/// Returns the usable bounds of the kernel stack that contains `address`.
+///
+/// The tracer only follows a frame record that lies inside one of these
+/// ranges, so a corrupted frame pointer cannot make it read unrelated memory.
+/// The boot stack and every per-CPU kernel/exception/IST stack are included.
+fn kernel_stack_bounds(address: usize) -> Option<(usize, usize)> {
+    let boot_base = core::ptr::addr_of!(KERNEL_STACK) as usize;
+    let boot_low = boot_base + PAGE_SIZE;
+    let boot_high = boot_base + KERNEL_STACK_TOP_OFFSET;
+    if (boot_low..boot_high).contains(&address) {
+        return Some((boot_low, boot_high));
+    }
+
+    let pages = arch::x86_64::cpu::stack_guard_pages();
+    for bounds in pages.as_chunks::<2>().0 {
+        // `stack_guard_pages` reports the lower guard page and the top of each
+        // stack; the usable region begins after that guard page.
+        let low = bounds[0] + PAGE_SIZE;
+        let high = bounds[1];
+        if low < high && (low..high).contains(&address) {
+            return Some((low, high));
+        }
+    }
+    None
+}
+
+fn print_stack_frames(prefix: &[u8], frames: &[stack_trace::Frame]) {
+    for (index, frame) in frames.iter().enumerate() {
+        let mut buffer = [0_u8; 512];
+        let mut used = 0;
+        append_bytes(&mut buffer, &mut used, prefix);
+        append_bytes(&mut buffer, &mut used, b"#");
+        append_decimal(&mut buffer, &mut used, index as u64);
+        append_bytes(&mut buffer, &mut used, b" ");
+        append_hex(&mut buffer, &mut used, frame.address);
+        append_bytes(&mut buffer, &mut used, b" ");
+        match frame.function {
+            Some(function) => append_bytes(&mut buffer, &mut used, function.as_bytes()),
+            None => append_bytes(&mut buffer, &mut used, b"<unknown>"),
+        }
+        append_bytes(&mut buffer, &mut used, b" at ");
+        match frame.file {
+            Some(file) => {
+                append_bytes(&mut buffer, &mut used, file.as_bytes());
+                append_bytes(&mut buffer, &mut used, b":");
+                append_decimal(&mut buffer, &mut used, u64::from(frame.line));
+            }
+            None => append_bytes(&mut buffer, &mut used, b"??:0"),
+        }
+        append_bytes(&mut buffer, &mut used, b"\r\n");
+        debug_print(&buffer[..used]);
+    }
+}
+
 fn kernel_debugger() -> ! {
     loop {
         let mut line = [0_u8; 96];
@@ -4719,7 +4795,8 @@ fn kernel_debugger() -> ! {
                 b"debugger: help | regs | bt | mem <hex> <hex> | sym <text> | dom | bp <hex> | continue | reboot\r\n",
             );
         } else if command.starts_with(b"regs") {
-            let mut buffer = [0_u8; 128];
+            let (rip, rsp, rbp) = stack_trace::read_registers();
+            let mut buffer = [0_u8; 192];
             let mut used = 0;
             append_bytes(&mut buffer, &mut used, b"debugger: TSC=");
             append_decimal(
@@ -4727,14 +4804,20 @@ fn kernel_debugger() -> ! {
                 &mut used,
                 arch::x86_64::timer::timestamp_counter(),
             );
-            append_bytes(
-                &mut buffer,
-                &mut used,
-                b"; saved RIP/RSP unavailable without trap frame\r\n",
-            );
+            append_bytes(&mut buffer, &mut used, b" RIP=");
+            append_hex(&mut buffer, &mut used, rip);
+            append_bytes(&mut buffer, &mut used, b" RSP=");
+            append_hex(&mut buffer, &mut used, rsp);
+            append_bytes(&mut buffer, &mut used, b" RBP=");
+            append_hex(&mut buffer, &mut used, rbp);
+            append_bytes(&mut buffer, &mut used, b"\r\n");
             debug_print(&buffer[..used]);
         } else if command.starts_with(b"bt") || command.starts_with(b"stack") {
-            debug_print(b"debugger: backtrace unavailable: kernel has no unwind metadata\r\n");
+            let (rip, _rsp, rbp) = stack_trace::read_registers();
+            let mut frames = [stack_trace::Frame::EMPTY; stack_trace::MAX_FRAMES];
+            let count = stack_trace::walk(rip, rbp, kernel_stack_bounds, &mut frames);
+            debug_print(b"debugger: stack trace:\r\n");
+            print_stack_frames(b"debugger:  ", &frames[..count]);
         } else if command.starts_with(b"mem") {
             let mut words = command
                 .split(|byte| *byte == b' ')
@@ -4779,21 +4862,14 @@ fn kernel_debugger() -> ! {
                 }
             }
             let needle = &needle[..needle_len];
-            match panic_sites::PANIC_SITES.iter().find(|site| {
-                needle.is_empty()
-                    || site
-                        .message
-                        .as_bytes()
-                        .windows(needle.len())
-                        .any(|window| window == needle)
-            }) {
-                Some(site) => {
-                    let mut buffer = [0_u8; 256];
+            match stack_trace::find_function(needle) {
+                Some((name, address)) => {
+                    let mut buffer = [0_u8; 512];
                     let mut used = 0;
                     append_bytes(&mut buffer, &mut used, b"debugger: symbol ");
-                    append_bytes(&mut buffer, &mut used, site.file.as_bytes());
-                    append_bytes(&mut buffer, &mut used, b":");
-                    append_decimal(&mut buffer, &mut used, u64::from(site.line));
+                    append_bytes(&mut buffer, &mut used, name.as_bytes());
+                    append_bytes(&mut buffer, &mut used, b" at ");
+                    append_hex(&mut buffer, &mut used, address);
                     append_bytes(&mut buffer, &mut used, b"\r\n");
                     debug_print(&buffer[..used]);
                 }
@@ -4827,24 +4903,63 @@ fn kernel_debugger() -> ! {
     }
 }
 
+#[track_caller]
+#[inline(never)]
 fn kernel_fail(message: &str) -> ! {
+    let caller = core::panic::Location::caller();
     framebuffer_console::enter_panic();
     debug_print(message.as_bytes());
     debug_print(b"ginux: crash dump begins\r\n");
-    debug_print(b"ginux: what failed: see panic line above\r\n");
-    let mut buffer = [0_u8; 256];
+
+    let (rip, _rsp, rbp) = stack_trace::read_registers();
+    let mut frames = [stack_trace::Frame::EMPTY; stack_trace::MAX_FRAMES];
+    let count = stack_trace::walk(rip, rbp, kernel_stack_bounds, &mut frames);
+
+    let mut buffer = [0_u8; 512];
     let mut used = 0;
-    match panic_site(message) {
-        Some(site) => {
+    let traced_source = frames[..count]
+        .iter()
+        .skip(1)
+        .find(|frame| frame.file.is_some());
+    // `#[track_caller]` passes the exact call site, so this is preferable to
+    // the return address of a shared cold call block, which LLVM can attribute
+    // to the first panic site in the caller.
+    let source = if caller.line() != 0 {
+        Some((caller.file(), caller.line()))
+    } else {
+        None
+    };
+    match source {
+        Some((file, line)) => {
             append_bytes(&mut buffer, &mut used, b"ginux: source: ");
-            append_bytes(&mut buffer, &mut used, site.file.as_bytes());
+            append_bytes(&mut buffer, &mut used, file.as_bytes());
             append_bytes(&mut buffer, &mut used, b":");
-            append_decimal(&mut buffer, &mut used, u64::from(site.line));
+            append_decimal(&mut buffer, &mut used, u64::from(line));
         }
-        None => append_bytes(&mut buffer, &mut used, b"ginux: source: unknown panic site"),
+        None => match traced_source {
+            Some(frame) => {
+                append_bytes(&mut buffer, &mut used, b"ginux: source: ");
+                append_bytes(&mut buffer, &mut used, frame.file.unwrap_or("").as_bytes());
+                append_bytes(&mut buffer, &mut used, b":");
+                append_decimal(&mut buffer, &mut used, u64::from(frame.line));
+            }
+            None => match panic_site(message) {
+                Some(site) => {
+                    append_bytes(&mut buffer, &mut used, b"ginux: source: ");
+                    append_bytes(&mut buffer, &mut used, site.file.as_bytes());
+                    append_bytes(&mut buffer, &mut used, b":");
+                    append_decimal(&mut buffer, &mut used, u64::from(site.line));
+                }
+                None => append_bytes(&mut buffer, &mut used, b"ginux: source: unknown panic site"),
+            },
+        },
     }
     append_bytes(&mut buffer, &mut used, b"\r\n");
     debug_print(&buffer[..used]);
+
+    debug_print(b"ginux: stack trace:\r\n");
+    print_stack_frames(b"ginux:  ", &frames[..count]);
+
     debug_print(b"ginux: severity: !!!!!!\r\n");
     debug_print(b"ginux: end of kernel panic\r\n");
     debug_print(b"ginux: kernel debugger ready; type help\r\n");

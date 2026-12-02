@@ -18,7 +18,7 @@ SYSTEM_PROFILE := profiles/minimal-system-v0/profile.tsv
 
 .DEFAULT_GOAL := help
 
-.PHONY: help doctor manifest system-image test-alpine test-rocky-shell test-rocky-dnf test-multi-domain test-linux-abi test-linux-runtime test-storage test-oci-cache test-smp test-rocky-smp-futex test-rocky-smp-shared-page test-rocky-smp-thread-context probe-rocky-systemd test-rocky-systemd test-rocky-detached test-domain-responsiveness test-controller-graphics-runtime test-controller-display-input test-native-display-protocol test-controller-seat-leases test-native-windowing test-native-windowing-screenshots test-graphical-controller test-controller-console test-domain-display-bridge test-linux-wayland-domain test-domain-desktop-experience test-controller-desktop-recovery test-controller-desktop-stress test-controller-desktop-visible test-controller-desktop-latency test-controller-desktop-all test-controller-desktop-performance run-gui observe-boot benchmark-rocky-systemd benchmark-prepare-linux benchmark-prepare-ginux benchmark-linux-comparison benchmark-ginux-boot benchmark-boot-comparison benchmark-ginux-sysbench benchmark-compare benchmark-topology-matrix benchmark-topology-compare profile-rocky-systemd rocky-image rocky-image-check linux-probe controller-runtime network-service protocol-service graphics-service volume-service abi-conformance architecture-check linux-compat-check build build-verification build-linux-profile run reset-storage test test-qemu-smoke test-efi-load-above-4g test-c1 test-c2 fmt gate clean
+.PHONY: help doctor manifest system-image test-alpine test-rocky-shell test-rocky-dnf test-multi-domain test-linux-abi test-linux-runtime test-storage test-oci-cache test-smp test-rocky-smp-futex test-rocky-smp-shared-page test-rocky-smp-thread-context probe-rocky-systemd test-rocky-systemd test-rocky-detached test-domain-responsiveness test-controller-graphics-runtime test-controller-display-input test-native-display-protocol test-controller-seat-leases test-native-windowing test-native-windowing-screenshots test-graphical-controller test-controller-console test-domain-display-bridge test-linux-wayland-domain test-domain-desktop-experience test-controller-desktop-recovery test-controller-desktop-stress test-controller-desktop-visible test-controller-desktop-latency test-controller-desktop-all test-controller-desktop-performance run-gui observe-boot benchmark-rocky-systemd benchmark-prepare-linux benchmark-prepare-ginux benchmark-linux-comparison benchmark-ginux-boot benchmark-boot-comparison benchmark-ginux-sysbench benchmark-compare benchmark-topology-matrix benchmark-topology-compare profile-rocky-systemd rocky-image rocky-image-check linux-probe controller-runtime network-service protocol-service graphics-service volume-service abi-conformance architecture-check linux-compat-check build build-verification build-linux-profile stack-symbols check-stack-symbols run reset-storage test test-qemu-smoke test-efi-load-above-4g test-c1 test-c2 fmt gate clean
 
 help:
 	@echo "Ginux development targets"
@@ -57,6 +57,8 @@ help:
 	@echo "  make test-linux-abi     Run the complete controller Linux ABI report"
 	@echo "  make test-linux-runtime Verify ELF, loader, PIE, TLS, heap, and memory behavior"
 	@echo "  make build   Build the x86-64 UEFI image"
+	@echo "  make stack-symbols Regenerate embedded panic/backtrace source tables"
+	@echo "  make check-stack-symbols Verify the embedded tables match the built .text"
 	@echo "  make run     Build Ginux and boot it in headless QEMU"
 	@echo "  make reset-storage Delete the default persistent volume"
 	@echo "  make test-storage Verify fresh, recovered, and reset persistent boots"
@@ -163,6 +165,12 @@ build-linux-profile: manifest
 	@mkdir -p "$(dir $(EFI_DESTINATION))"
 	@cp "$(EFI_SOURCE)" "$(EFI_DESTINATION)"
 	@echo "Built profiling image $(EFI_DESTINATION)"
+
+stack-symbols: manifest
+	@tools/stack-trace/generate.sh
+
+check-stack-symbols: build
+	@tools/stack-trace/check.sh
 
 test-alpine: build
 	@tests/qemu/alpine-shell.sh

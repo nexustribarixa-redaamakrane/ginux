@@ -43,5 +43,16 @@ overflow-checks = true
 panic = "abort"
 strip = true
 
+# The kernel embeds address-to-source tables extracted from the CodeView debug
+# information of this exact image (see tools/stack-trace). These two crates keep
+# debug info so that a release build still produces the PDB the generator reads;
+# the final ESP image is stripped by the normal release profile. Enabling it
+# only here avoids bloating the freestanding service runtimes.
+[profile.release.package.ginux-kernel]
+debug = 2
+
+[profile.release.package.ginux-boot]
+debug = 2
+
 [profile.release.package.ginux-controller-runtime]
 opt-level = "z"

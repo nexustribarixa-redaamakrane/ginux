@@ -15,18 +15,30 @@
 - Active gate: none. This is non-gate maintenance. Gates 1-6 are accepted;
   Gates 1-2 and Gates 3-6 are committed and pushed (`540ab171`, `1c3318e1`,
   `58c43fda`, `1277f6c6`).
-- Status: post-Gate 6 maintenance removed buggy Arabic/Indic/CJK/Tai/PUA
-  glyphs, kept Latin Extended/Greek/Cyrillic/Hebrew from the Plus font,
-  limited colors to tags only, switched timestamps to `[s.fffffff]` boot
-  time, and added a QEMU GUI boot workflow. All changes are uncommitted.
-- Last evidence: `make check` exit 0; `utf8-test` capture shows tag-only
-  colors and Linux-style timestamps; `make observe-boot` successfully opened
-  a QEMU gtk window with an ext4-backed 8 GiB volume.
+- Status: post-Gate 6 maintenance plus Gate 4 stack-trace hardening. Real RBP
+  stack traces now symbolize from build-time PDB/PE tables embedded in the
+  image (`kernel/src/stack_trace.rs`, generated `kernel/src/stack_symbols.rs`,
+  `tools/stack-trace/*`). Frame offsets come from CodeView `S_FRAMEPROC`;
+  public code symbols are merged with a no-frame-record sentinel; PDB identity
+  is verified by GUID/Age. Panics report `#[track_caller]` source for the exact
+  call site and print a real traced backtrace. `kernel/src/panic_sites.rs`
+  regenerated (345 entries) as fallback/message map. All changes are
+  uncommitted.
+- Last evidence: panic-probe QEMU/headless (TCG 1cpu/1G) showed
+  `source: kernel/src/lib.rs:528`, `#0 kernel_fail lib.rs:4914`,
+  `#1 kernel_main lib.rs:223`, `#2 ginux_kernel_stack_entry at ??:0`;
+  debugger `sym/regs/bt/sym` resolved real symbols. Canonical
+  `make stack-symbols` converged (`.text` sha
+  `30619e5f868d1e3fd3763f603c53a30bec3c9797466276f228401948530cfad9`,
+  anchor `0x14004c7a7`, 36569 lines / 1917 functions / 94 files);
+  `make check` exit 0; `make build` exit 0; `make check-stack-symbols` exit 0.
 - Open decisions or limitations: removed scripts render as `?`; PUA conlang
   registry still pending; source-map licensing and Unicode approximations from
-  Gates 5/6 stand; no commit authorization for this round.
-- Exact next action: none. The working line is now `main` on the fork, with
-  `fork/ginux` retained as a backup; `origin` (gmkurtzer) is untouched.
+  Gates 5/6 stand; public-symbol frames without PDB lines report `??:0`;
+  stack-trace symbol tables have no separate disable flag (panic-site map has
+  `no-panic-source-map`); no commit/push authorization.
+- Exact next action: await explicit commit/push authorization for the
+  uncommitted maintenance work on `main`. Do not push to `origin` (gmkurtzer).
 
 ## Governing outcome
 

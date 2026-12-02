@@ -38,9 +38,16 @@ build-time source lookup, and an extended keyboard-driven kernel debugger.
       and four `[startup][job] [step i/n]` milestones.
 - [x] Staged handoff: boot text -> instantaneous black frame -> verification
       controller panel -> final controller GUI, with no text overlay.
-- [x] Embedded build-time panic site map (`kernel/src/panic_sites.rs`, 344
-      entries) and structured panic path with source file/line, severity, end
-      marker, and debugger-ready marker.
+- [x] Embedded build-time panic site map (`kernel/src/panic_sites.rs`, regenerated;
+      currently 345 entries) and structured panic path with source file/line,
+      severity, end marker, and debugger-ready marker.
+- [x] Real RBP stack trace with build-time PDB/PE source+symbol lookup embedded
+      in the image (`kernel/src/stack_trace.rs`, generated
+      `kernel/src/stack_symbols.rs`, `tools/stack-trace/*`). Frame record offsets
+      come from CodeView `S_FRAMEPROC`; public code symbols are merged with a
+      no-frame-record sentinel; PDB identity is verified by GUID/Age. Panics
+      report `#[track_caller]` source for the exact call site and a real traced
+      backtrace.
 - [x] Extended debugger command loop: help, regs, bt, mem, sym, dom, bp,
       continue, reboot. Unavailable capabilities report that explicitly.
 - [x] `make check` exit 0; `make build` exit 0; PPM/PNG capture verified the
@@ -52,8 +59,9 @@ build-time source lookup, and an extended keyboard-driven kernel debugger.
 - [x] Source-map disable flag added as `no-panic-source-map`.
 - [x] Human accepted all gates on 2026-11-29.
 - [ ] Commit authorization and push (not yet given).
-- [ ] Optional: exercise `mem`, `sym`, `dom`, and `bp` interactively; `help`
-      and `regs` were verified with real output.
+- [x] Optional: exercise `sym`, `regs`, and `bt` interactively during a
+      panic-probe run (2026-12-02). `mem`, `dom`, and `bp` remain unexercised in
+      this maintenance pass.
 
 ## Acceptance criteria
 
@@ -96,17 +104,36 @@ build-time source lookup, and an extended keyboard-driven kernel debugger.
   help`, followed by genuine debugger output for `help` and `regs`
   (`debugger: TSC=...`).
 - `no-panic-source-map` feature added to disable the embedded lookup table.
+- 2026-12-02 real stack-trace maintenance (panic-probe, QEMU/headless, TCG
+  1cpu/1G, `GINUX_ESP_DIR=build/panic-probe-esp`):
+  - `ginux: source: kernel/src/lib.rs:528` (`#[track_caller]` panic call site)
+  - `#0 0x1c7d09e7 ginux_kernel::kernel_fail at kernel/src/lib.rs:4914`
+  - `#1 0x1c792f5e ginux_kernel::kernel_main at kernel/src/lib.rs:223`
+  - `#2 0x1c78d01a ginux_kernel_stack_entry at ??:0`
+  - `severity: !!!!!!`, `end of kernel panic`, debugger prompt.
+  - Debugger: `sym kernel_main` -> `0x1c79ac92`; `regs` printed
+    `TSC/RIP/RSP/RBP`; `bt` showed `kernel_debugger`, `kernel_fail`,
+    `kernel_main`, `ginux_kernel_stack_entry at ??:0`; `sym
+    ginux_kernel_stack_entry` -> `0x1c795000`.
+  - Canonical checks: `make stack-symbols` converged (`.text` sha
+    `30619e5f868d1e3fd3763f603c53a30bec3c9797466276f228401948530cfad9`,
+    anchor `0x14004c7a7`, 36569 lines / 1917 functions / 94 files),
+    `make check` exit 0, `make build` exit 0, `make check-stack-symbols` exit 0.
 
 ## Decisions and limitations
 
 - Review policy: checkpoint. branch `main`; no upstream pull request.
 - Source lookup is embedded at build time; no runtime external file.
-- The disable flag for the source map was not added as a separate build
-  feature; the lookup table is always compiled in. This is a deviation from
-  the approved "with a disable flag" wording and must be resolved at review.
-- Panic dump and debugger commands are implemented but have **not** been
-  exercised by an induced failure, so that acceptance criterion is not yet
-  verified.
+- `no-panic-source-map` disables the embedded panic-site source lookup table;
+  the real stack-trace symbol/line tables are currently always embedded when
+  generated `kernel/src/stack_symbols.rs` is present. A separate disable flag
+  for stack-trace symbol tables was not part of this maintenance pass.
+- Panic dump and debugger commands were exercised by induced panic-probe runs
+  (original Gate 4 capture and 2026-12-02 real stack-trace maintenance). The
+  2026-12-02 maintenance verified `sym`, `regs`, and `bt`; `mem`, `dom`, and
+  `bp` remain unexercised in this pass.
+- Public-symbol frames without PDB line records resolve by name with `??:0`;
+  this is an honest unavailable-line result, not a fabricated source location.
 - The pre-existing corrupt-media `make test` subtest failure from Gate 2 is
   inherited and out of this gate's scope.
 
