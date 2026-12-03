@@ -17,7 +17,6 @@ for v in "$AAVMF_VARS_SRC" /usr/share/AAVMF/AAVMF_VARS.fd /usr/share/edk2/aarch6
 done
 BUILD_DIR="$ROOT/build/qemu-aarch64"
 VARS="$BUILD_DIR/AAVMF_VARS.fd"
-LOG="$BUILD_DIR/smoke.log"
 
 mkdir -p "$BUILD_DIR"
 if [ ! -f "$VARS" ]; then
@@ -36,22 +35,39 @@ elif command -v gtimeout >/dev/null 2>&1; then
   run_qemu() { gtimeout "$TIMEOUT_SECS" "$QEMU" "$@"; }
 fi
 
-run_qemu \
-  -machine virt,gic-version=2 \
-  -cpu cortex-a57 \
-  -smp 2 \
-  -m 2G \
-  -accel tcg \
-  -nographic \
-  -serial file:"$LOG" \
-  -drive if=pflash,format=raw,readonly=on,file="$AAVMF_CODE" \
-  -drive if=pflash,format=raw,file="$VARS" \
-  -drive if=virtio,format=raw,file=fat:rw:"$ESP_DIR" \
-  >/dev/null 2>&1 || true
+check_log() {
+  local log="$1"
+  local gicver="$2"
+  grep -q "ginux: aarch64 kernel entered" "$log"
+  grep -q "ginux: aarch64 MMU/paging initialized" "$log"
+  grep -q "ginux: aarch64 GIC initialized version=$gicver" "$log"
+  grep -q "ginux: aarch64 timer IRQ observed" "$log"
+  grep -q "ginux: aarch64 SMP online=2" "$log"
+  grep -q "AArch64 SVC OK" "$log"
+  grep -q "ginux: aarch64 userspace SVC test exit=0" "$log"
+  grep -q "ginux: aarch64 bring-up reached idle loop" "$log"
+}
 
-grep -q "ginux: aarch64 kernel entered" "$LOG"
-grep -q "ginux: aarch64 MMU/paging initialized" "$LOG"
-grep -q "ginux: aarch64 GIC initialized version=2" "$LOG"
-grep -q "ginux: aarch64 timer IRQ observed" "$LOG"
-grep -q "ginux: aarch64 bring-up reached idle loop" "$LOG"
+run_case() {
+  local gicver="$1"
+  local log="$BUILD_DIR/smoke-gicv${gicver}.log"
+  : > "$log"
+  run_qemu \
+    -machine virt,gic-version="$gicver" \
+    -cpu cortex-a57 \
+    -smp 2 \
+    -m 2G \
+    -accel tcg \
+    -nographic \
+    -serial file:"$log" \
+    -drive if=pflash,format=raw,readonly=on,file="$AAVMF_CODE" \
+    -drive if=pflash,format=raw,file="$VARS" \
+    -drive if=virtio,format=raw,file=fat:rw:"$ESP_DIR" \
+    >/dev/null 2>&1 || true
+  check_log "$log" "$gicver"
+  echo "aarch64 smoke gicv${gicver}: PASS"
+}
+
+run_case 2
+run_case 3
 echo "aarch64 smoke: PASS"

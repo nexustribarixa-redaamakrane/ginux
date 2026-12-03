@@ -6,66 +6,85 @@ Linux-style strategy of keeping architecture-specific code under
 
 ## Status
 
-- **x86_64 baseline**: preserved (kernel + boot check pass).
-- **AArch64**: kernel and boot `cargo check` pass for
-  `aarch64-unknown-none-softfloat` / `aarch64-unknown-uefi`.
-- **Bring-up progress**: aarch64 kernel_main performs basic init (BootInfo
-  validation, exception vector install, minimal MMU/TTBR identity+direct map,
-  GICv2 init, ARM generic timer init). Boot EFI is arch-gated for aarch64
-  (skips x86 4GB relocation path).
-- **Still incomplete**: full EL2/EL1 transition handling, robust MMU attributes
-  (MMIO split mapping, W^X hardening), GICv3/ITS, PSCI SMP bring-up, AArch64
-  exception/syscall ABI, Linux AArch64 userspace ABI, virtio/MMIO device model
-  for QEMU virt, and end-to-end QEMU boot validation.
+- **x86_64 baseline**: preserved (kernel + boot checks pass).
+- **AArch64 checks**: `cargo check` passes for
+  `aarch64-unknown-none-softfloat` (kernel) and `aarch64-unknown-uefi` (boot).
+- **QEMU virt smoke**: `tests/qemu/aarch64-smoke.sh` passes on GICv2 and GICv3
+  (AAVMF, cortex-a57, TCG, SMP=2). Validated markers include kernel entry,
+  exception vectors, MMU/paging init, GIC init, timer IRQ, SMP online=2,
+  minimal EL0 SVC test, and idle loop.
+
+## Implemented (bring-up)
+
+- **Boot/entry**: UEFI boot loads kernel image; aarch64 boot is arch-gated
+  (skips x86 4GB relocation). Kernel enters `kernel_main` at EL1 under AAVMF.
+- **EL2->EL1**: `architecture::install()` includes an EL2->EL1 `eret` trampoline
+  (HCR_EL2.RW, CNTHCTL_EL2 timer/counter access, CNTVOFF_EL2, SPSR_EL2 EL1h,
+  SP_EL1, ELR_EL2). AAVMF EL1 entry path remains supported.
+- **Exceptions/IRQs**: VBAR_EL1 vector table installed; sync/IRQ handlers active.
+- **MMU/paging**: TTBR0/TTBR1 identity+direct-map scheme, MAIR/TCR configured,
+  2MB L2 blocks for first 1GB, 1GB blocks above 1GB. MMU enabled with caches.
+  Mapping policy is still coarse; W^X hardening and full UEFI memory-attribute
+  enforcement are incomplete.
+- **GICv2/GICv3**: distributor/CPU interface (v2) and redistributor/system
+  registers (v3) initialized. Per-CPU redistributor stride 0x20000 used for
+  SGI/PPI on GICv3. GICv3 runtime validated in QEMU smoke. **ITS is not
+  implemented.**
+- **Timer**: ARM generic virtual timer (PPI 27) initialized; IRQ observed.
+  Scheduler preemption hook wired to timer IRQ and preemption counters/arm state
+  maintained; aarch64 scheduler runtime thread preemption is not yet active.
+- **SMP**: PSCI CPU_ON bring-up for APs, AP MMU enable from BSP kernel root,
+  per-CPU GIC/timer init, and SMP online=2 validated in QEMU smoke.
+  Early AP UART MMIO marker is emitted from the AP entry path.
+- **Syscall/userspace**: basic AArch64 SVC handler (write/exit/getpid/gettid/brk/uname
+  stubs) and a minimal in-kernel EL0 SVC smoke test (`AArch64 SVC OK`, exit=0).
+  Full Linux AArch64 ABI/userspace runtime is incomplete.
+
+## Known Limitations
+
+- **ITS not implemented** (GICv3 MSI/ITS).
+- **Scheduler preemption not fully integrated**: timer IRQ hook/counters exist,
+  but no aarch64 preemptive thread scheduler runtime.
+- **EL2 boot**: trampoline exists but EL2 boot is not runtime-validated in smoke.
+- **MMU hardening incomplete**: coarse 1GB blocks above 1GB, W^X not fully
+  enforced, UEFI memory-type attributes not fully enforced.
+- **AArch64 Linux ABI/userspace incomplete**: only basic SVC stubs; no full
+  process loader/runtime validation.
+- **Virtio-mmio/PCI end-to-end wiring not validated** on aarch64.
+- **x86-named compatibility modules** (`apic`, some PCI assumptions) still exist.
 
 ## Layout
 
 - `kernel/src/arch.rs` - architecture gate and `current` alias.
 - `kernel/src/arch/x86_64/` - existing x86_64 implementation.
-- `kernel/src/arch/aarch64/` - new AArch64 scaffold:
-  - `cpu.rs` + `cpu/*` - CPU/ABI/runtime interface stubs
-  - `paging.rs` - paging/MMIO interface stubs and constants
-  - `timer.rs` - ARM generic timer counter/frequency primitives
-  - `smp.rs` - SMP interface stubs
-  - `apic.rs` - compatibility stub for x86 APIC-named interfaces
-  - `acpi.rs` - platform discovery interface stubs
-  - `pci.rs` - virtio/PCI interface stubs
-  - `iommu.rs` - IOMMU/SMMU-facing interface stubs
-  - `gic.rs` - GIC stub (AArch64-specific)
-  - `psci.rs` - PSCI stub (AArch64-specific)
-  - `uart.rs` - PL011 UART stub (AArch64-specific)
+- `kernel/src/arch/aarch64/` - AArch64 implementation:
+  - `cpu.rs` + `cpu/*` - CPU/ABI/runtime interfaces, exception vectors, SVC
+  - `paging.rs` - TTBR0/TTBR1 MMU setup and mapping helpers
+  - `timer.rs` - ARM generic timer
+  - `gic.rs` - GICv2/GICv3
+  - `smp.rs` - PSCI SMP bring-up
+  - `psci.rs` - PSCI HVC calls
+  - `uart.rs` - PL011 UART
+  - `acpi.rs`, `pci.rs`, `iommu.rs`, `apic.rs` - platform/compat interfaces
 
-## Build System
-
-- `rust-toolchain.toml` includes `aarch64-unknown-uefi` and
-  `aarch64-unknown-none-softfloat`.
-- `Makefile` supports `ARCH=x86_64` (default) and `ARCH=aarch64`.
-  - x86_64: `TARGET=x86_64-unknown-uefi`, `KERNEL_TARGET=x86_64-unknown-none`, EFI `BOOTX64.EFI`
-  - aarch64: `TARGET=aarch64-unknown-uefi`, `KERNEL_TARGET=aarch64-unknown-none-softfloat`, EFI `BOOTAA64.EFI`
-
-Example:
+## Build / Run / Test
 
 ```sh
+# Build
 make ARCH=aarch64 build
+
+# Run QEMU virt (AAVMF)
+make ARCH=aarch64 run
+
+# Smoke test (GICv2 + GICv3)
+make test-aarch64-smoke
 ```
-
-## Kernel/Boot Changes
-
-- Core kernel arch references were migrated from `arch::x86_64::*` to
-  `arch::current::*` where applicable.
-- `kernel/src/lib.rs` has arch-gated kernel entry/stack switch and a minimal
-  AArch64 `kernel_main` stub.
-- Kernel and boot serial paths are cfg-gated (x86 COM1 / AArch64 PL011 MMIO).
-- Boot EFI retains x86-specific relocation/identity-map logic; AArch64 boot
-  bring-up requires further work.
 
 ## Next Steps
 
-1. Implement real AArch64 boot handoff and early init (EL1/EL2, MMU, vectors).
-2. Implement AArch64 paging (TTBR0/TTBR1, MAIR/TCR, W^X, MMIO mapping).
-3. Implement GICv2/GICv3 + ARM generic timer interrupt handling.
-4. Implement PSCI-based SMP bring-up.
-5. Add AArch64 exception/syscall entry and Linux AArch64 ABI support.
-6. Replace x86-named compatibility modules (`apic`, x86 PCI assumptions) with
-   arch-neutral interfaces where appropriate.
-7. Add QEMU `virt` AArch64 boot/run/test targets.
+1. Implement GICv3 ITS (command queue, device/collection tables, LPI routing).
+2. Add aarch64 scheduler runtime/preemptive thread switching integrated with timer IRQ.
+3. Harden MMU: finer-grained page mappings, W^X, UEFI memory attributes, MMIO split.
+4. Expand AArch64 Linux ABI/syscall coverage and validate a real userspace ELF binary.
+5. Validate virtio-mmio/PCI device wiring end-to-end on QEMU virt.
+6. Runtime-validate EL2->EL1 path on an EL2 boot configuration.

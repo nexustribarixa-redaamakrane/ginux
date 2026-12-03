@@ -232,3 +232,16 @@ pub(crate) fn mmio_translation_is_bounded(_mapping: MmioMapping, _identity_limit
 pub(crate) fn static_page_tables_are_read_only() -> bool { false }
 pub(crate) fn identity_map_obeys_wx(_boot_info: &BootInfo, _image: &crate::pe::ImageSummary) -> bool { true }
 pub(crate) fn identity_range_is_read_only_data(_start: usize, _length: usize) -> bool { true }
+
+pub(crate) unsafe fn set_user_block(index: usize, user: bool) {
+    let l1_id = &mut *core::ptr::addr_of_mut!(L1_ID);
+    let l1_high = &mut *core::ptr::addr_of_mut!(L1_HIGH);
+    for l1 in [l1_id, l1_high] {
+        let mut e = l1.0[index];
+        if e & PTE_VALID == 0 { continue; }
+        if user { e |= 1 << 6; } else { e &= !(1 << 6); } // AP[1] = EL0 access
+        e &= !(PTE_UXN); // allow execution for test
+        l1.0[index] = e;
+    }
+    core::arch::asm!("dsb ishst", "tlbi vmalle1", "dsb ish", "isb", options(nostack, preserves_flags));
+}

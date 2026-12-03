@@ -1883,6 +1883,13 @@ pub(crate) fn yield_runtime(
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_timer_preempt(_frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame) {
+    // AArch64 scheduler runtime is not yet active; timer IRQ preemption hook is wired.
+    // When an aarch64 runtime is added, this should save/restore the ExceptionFrame
+    // through the scheduler run queue like x86 preempt_runtime.
+}
+
 pub(crate) fn preempt_runtime(
     frame: &mut UserInterruptFrame,
     code_selector: u16,

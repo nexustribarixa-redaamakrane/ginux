@@ -156,18 +156,56 @@ pub(crate) fn init_cpu() {
 pub(crate) fn init() -> bool {
     unsafe {
         let pidr2 = mmio_read32(GICD_BASE, 0x0FE8);
-        let arch = (pidr2 >> 4) & 0xf;
-        let ok = if arch >= 3 { VERSION.store(3, Ordering::Release); init_gicv3() } else { VERSION.store(2, Ordering::Release); init_gicv2() };
-        if ok { INITIALIZED.store(true, Ordering::Release); }
+        let mut arch = (pidr2 >> 4) & 0xf;
+        if arch == 0 {
+            // Some implementations expose ID registers in the 64KB alias.
+            let pidr2_hi = mmio_read32(GICD_BASE, 0xFFE8);
+            let arch_hi = (pidr2_hi >> 4) & 0xf;
+            if arch_hi >= 3 {
+                arch = arch_hi;
+            }
+        }
+        crate::serial_write("ginux: aarch64 GICD_PIDR2=");
+        crate::serial_write_u64(pidr2 as u64);
+        crate::serial_write(" arch=");
+        crate::serial_write_u64(arch as u64);
+        crate::serial_write("\r\n");
+        let ok = if arch >= 3 {
+            VERSION.store(3, Ordering::Release);
+            init_gicv3()
+        } else {
+            VERSION.store(2, Ordering::Release);
+            init_gicv2()
+        };
+        if ok {
+            if gicv3() {
+                // QEMU virt GICv3 commonly exposes ITS at 0x0808_0000.
+                let its_typer = mmio_read32(0x0808_0000, 0x0008);
+                crate::serial_write("ginux: aarch64 ITS typer=");
+                crate::serial_write_u64(its_typer as u64);
+                if its_typer == 0 {
+                    crate::serial_write(" (not present/implemented)\r\n");
+                } else {
+                    crate::serial_write(" (detected; ITS driver not implemented)\r\n");
+                }
+            }
+            INITIALIZED.store(true, Ordering::Release);
+        }
         ok
     }
 }
 
+fn gicr_base_for_cpu() -> usize {
+    GICR_BASE + cpu_index() * 0x20_000
+}
+
 pub(crate) fn enable_irq(irq: u32) {
-    if !INITIALIZED.load(Ordering::Acquire) { return; }
+    if !INITIALIZED.load(Ordering::Acquire) {
+        return;
+    }
     unsafe {
         if irq < 32 && gicv3() {
-            mmio_write32(GICR_BASE, GICR_ISENABLER0, 1u32 << (irq % 32));
+            mmio_write32(gicr_base_for_cpu(), GICR_ISENABLER0, 1u32 << (irq % 32));
         } else {
             let reg = GICD_ISENABLER + ((irq as usize / 32) * 4);
             mmio_write32(GICD_BASE, reg, 1u32 << (irq % 32));

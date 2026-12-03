@@ -296,6 +296,8 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         serial_write_u64(freq);
         serial_write("\r\n");
     }
+    arch::current::timer::mark_scheduler_preemption_ready();
+    let _ = arch::current::timer::rearm_scheduler_preemption();
 
     // Wait briefly for timer IRQ to fire.
     let start = arch::current::timer::ticks();
@@ -329,6 +331,46 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
     serial_write("ginux: aarch64 SMP online=");
     serial_write_u64(arch::current::smp::online_count() as u64);
     serial_write("\r\n");
+
+    // Minimal EL0 SVC test: write via SYS_WRITE, exit via SYS_EXIT.
+    {
+        let code_addr: usize = 0x4400_0000;
+        let user_sp: u64 = 0x4400_0000 + 0x8000;
+        let msg = b"AArch64 SVC OK\r\n";
+        let mut blob: [u32; 9] = [
+            0xD2800808, // mov x8, #64
+            0xD2800020, // mov x0, #1
+            0x100000E1, // adr x1, #28 -> msg
+            0xD2800202, // mov x2, #16
+            0xD4000001, // svc #0 (write)
+            0xD503201F, // nop (work around post-SVC icache quirk)
+            0xD2800000, // mov x0, #0
+            0xD2800BA8, // mov x8, #93
+            0xD4000001, // svc #0 (exit)
+        ];
+        unsafe {
+            let dst = code_addr as *mut u8;
+            for (i, insn) in blob.iter().enumerate() {
+                core::ptr::write_volatile(dst.add(i * 4) as *mut u32, *insn);
+            }
+            core::ptr::copy_nonoverlapping(msg.as_ptr(), dst.add(36), msg.len());
+            arch::current::paging::set_user_block(1, true);
+            // clean dcache / invalidate icache for the code
+            let mut p = code_addr;
+            while p < code_addr + 64 {
+                core::arch::asm!("dc cvau, {}", in(reg) p, options(nostack, preserves_flags));
+                p += 64;
+            }
+            core::arch::asm!("dsb ish", options(nostack, preserves_flags));
+            core::arch::asm!("ic iallu", options(nostack, preserves_flags));
+            core::arch::asm!("dsb ish", "isb", options(nostack, preserves_flags));
+        }
+        let ret = arch::current::cpu::architecture::enter_el0_test(code_addr as u64, user_sp);
+        unsafe { arch::current::paging::set_user_block(1, false); }
+        serial_write("ginux: aarch64 userspace SVC test exit=");
+        serial_write_u64(ret);
+        serial_write("\r\n");
+    }
 
     serial_write("ginux: aarch64 bring-up reached idle loop\r\n");
     loop {
@@ -5116,6 +5158,21 @@ fn serial_write(message: &str) {
     serial_write_bytes(message.as_bytes());
 }
 
+static SERIAL_WRITE_LOCK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+fn serial_lock_acquire() {
+    while SERIAL_WRITE_LOCK
+        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        core::hint::spin_loop();
+    }
+}
+
+fn serial_lock_release() {
+    SERIAL_WRITE_LOCK.store(false, Ordering::Release);
+}
+
 pub(crate) fn serial_write_bytes(bytes: &[u8]) {
     framebuffer_console::write(bytes);
     if !cfg!(feature = "verification-boot")
@@ -5130,7 +5187,9 @@ pub(crate) fn serial_write_bytes(bytes: &[u8]) {
     {
         return;
     }
+    serial_lock_acquire();
     serial_write_raw(bytes);
+    serial_lock_release();
 }
 
 pub(crate) fn serial_write_early(bytes: &[u8]) {

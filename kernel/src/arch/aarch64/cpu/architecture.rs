@@ -146,13 +146,14 @@ pub extern "C" fn ginux_aarch64_exception_handler(frame: &mut ExceptionFrame) {
 }
 
 #[no_mangle]
-pub extern "C" fn ginux_aarch64_irq_handler(_frame: &mut ExceptionFrame) {
+pub extern "C" fn ginux_aarch64_irq_handler(frame: &mut ExceptionFrame) {
     let irq = crate::arch::current::gic::acknowledge();
     if irq == 1023 {
         return;
     }
     if irq == 27 {
         crate::arch::current::timer::handle_irq();
+        crate::scheduler::aarch64_timer_preempt(frame);
     }
     crate::arch::current::gic::end_of_interrupt(irq);
 }
@@ -185,19 +186,128 @@ pub(crate) fn current_el() -> u64 {
     (el >> 2) & 0x3
 }
 
+core::arch::global_asm!(
+    r#"
+.section .text
+.global ginux_aarch64_drop_to_el1
+ginux_aarch64_drop_to_el1:
+    mrs x9, CurrentEL
+    lsr x9, x9, #2
+    and x9, x9, #3
+    cmp x9, #2
+    b.ne 2f
+    // EL2 -> EL1: configure EL1 execution state
+    mov x9, #(1 << 31)          // HCR_EL2.RW = AArch64 EL1
+    msr hcr_el2, x9
+    msr cptr_el2, xzr           // no FP/SIMD traps to EL2
+    msr hstr_el2, xzr           // no system register traps
+    // Enable EL1 access to timers/counters
+    mrs x9, cnthctl_el2
+    orr x9, x9, #3              // EL1PCTEN, EL1PCEN
+    msr cnthctl_el2, x9
+    msr cntvoff_el2, xzr
+    // SPSR_EL2: EL1h with DAIF masked
+    mov x9, #0x3c5
+    msr spsr_el2, x9
+    // SP_EL1 = current SP
+    mov x9, sp
+    msr sp_el1, x9
+    adr x9, 1f
+    msr elr_el2, x9
+    isb
+    eret
+1:
+    // Now at EL1
+2:
+    ret
+"#
+);
+
+core::arch::global_asm!(
+    r#"
+.section .text
+.global ginux_aarch64_enter_el0
+// x0 = entry, x1 = user_sp, x2 = test_return_sp_addr
+ginux_aarch64_enter_el0:
+    // Save callee-saved regs and kernel return info
+    sub sp, sp, #96
+    stp x19, x20, [sp, #0]
+    stp x21, x22, [sp, #16]
+    stp x23, x24, [sp, #32]
+    stp x25, x26, [sp, #48]
+    stp x27, x28, [sp, #64]
+    stp x29, x30, [sp, #80]
+    mov x19, sp
+    str x19, [x2]            // store kernel sp for SVC exit return
+    // Set up EL0
+    msr sp_el0, x1
+    msr elr_el1, x0
+    mov x9, #0x3c0           // SPSR: EL0t, DAIF masked
+    msr spsr_el1, x9
+    mov x0, xzr
+    mov x1, xzr
+    mov x2, xzr
+    mov x3, xzr
+    mov x4, xzr
+    mov x5, xzr
+    mov x6, xzr
+    mov x7, xzr
+    mov x8, xzr
+    mov x9, xzr
+    mov x10, xzr
+    mov x11, xzr
+    mov x12, xzr
+    mov x13, xzr
+    mov x14, xzr
+    mov x15, xzr
+    mov x16, xzr
+    mov x17, xzr
+    mov x18, xzr
+    mov x19, xzr
+    mov x20, xzr
+    mov x21, xzr
+    mov x22, xzr
+    mov x23, xzr
+    mov x24, xzr
+    mov x25, xzr
+    mov x26, xzr
+    mov x27, xzr
+    mov x28, xzr
+    mov x29, xzr
+    mov x30, xzr
+    eret
+.global ginux_aarch64_user_test_return
+ginux_aarch64_user_test_return:
+    // Returned from SVC exit; x0 has exit code
+    ldp x19, x20, [sp, #0]
+    ldp x21, x22, [sp, #16]
+    ldp x23, x24, [sp, #32]
+    ldp x25, x26, [sp, #48]
+    ldp x27, x28, [sp, #64]
+    ldp x29, x30, [sp, #80]
+    add sp, sp, #96
+    ret
+"#
+);
+
+extern "C" {
+    fn ginux_aarch64_drop_to_el1();
+    fn ginux_aarch64_enter_el0(entry: u64, user_sp: u64, test_return_sp_slot: *mut u64) -> u64;
+    fn ginux_aarch64_user_test_return();
+}
+
+pub(crate) fn enter_el0_test(entry: u64, user_sp: u64) -> u64 {
+    let ret_addr = ginux_aarch64_user_test_return as *const () as usize as u64;
+    let sp_slot = crate::arch::current::cpu::linux_syscall::test_return_sp_addr();
+    crate::arch::current::cpu::linux_syscall::set_test_return(ret_addr, 0);
+    let ret = unsafe { ginux_aarch64_enter_el0(entry, user_sp, sp_slot) };
+    crate::arch::current::cpu::linux_syscall::clear_test_return();
+    ret
+}
+
 pub(crate) fn install() -> bool {
-    let el = current_el();
-    if el == 2 {
-        unsafe {
-            let hcr: u64 = 1u64 << 31; // RW=EL1 AArch64
-            core::arch::asm!("msr hcr_el2, {}", in(reg) hcr, options(nostack, preserves_flags));
-            // Don't trap FP/SIMD to EL2.
-            core::arch::asm!("msr cptr_el2, {}", in(reg) 0u64, options(nostack, preserves_flags));
-            core::arch::asm!("isb", options(nostack, preserves_flags));
-        }
-    }
+    unsafe { ginux_aarch64_drop_to_el1(); }
     unsafe {
-        // Enable FP/SIMD at EL1.
         let cpacr: u64 = (3u64 << 20);
         core::arch::asm!("msr cpacr_el1, {}", in(reg) cpacr, options(nostack, preserves_flags));
         let addr = core::ptr::addr_of!(ginux_aarch64_vector_table) as u64;

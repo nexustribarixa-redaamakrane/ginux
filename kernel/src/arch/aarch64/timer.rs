@@ -43,11 +43,23 @@ pub(crate) fn monotonic_frequency() -> Option<u64> {
     if freq == 0 { None } else { Some(freq) }
 }
 
-pub(crate) fn mark_scheduler_preemption_ready() {}
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+
+static PREEMPT_READY: AtomicBool = AtomicBool::new(false);
+static PREEMPT_ARMED: AtomicBool = AtomicBool::new(false);
+static PREEMPT_COUNT: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) fn mark_scheduler_preemption_ready() {
+    PREEMPT_READY.store(true, Ordering::Release);
+}
 
 pub(crate) fn rearm_scheduler_preemption() -> bool {
-    false
+    if !PREEMPT_READY.load(Ordering::Acquire) { return false; }
+    PREEMPT_ARMED.store(true, Ordering::Release);
+    true
 }
+
+pub(crate) fn preempt_count() -> u32 { PREEMPT_COUNT.load(Ordering::Relaxed) }
 
 pub(crate) fn arm_linux_wait_timer() -> bool {
     false
@@ -126,7 +138,6 @@ pub(crate) unsafe fn verify_device_wait_timeout_interrupt() -> bool {
 pub(crate) fn arm_scheduler_preemption(_apic: &super::apic::LocalApic, _calibration: &LocalApicCalibration) -> bool { false }
 pub(crate) fn finish_scheduler_preemption(_apic: &super::apic::LocalApic) -> bool { false }
 
-use core::sync::atomic::{AtomicU64, Ordering};
 static TICKS: AtomicU64 = AtomicU64::new(0);
 const TIMER_IRQ: u32 = 27; // virtual timer PPI
 
@@ -144,6 +155,13 @@ pub(crate) fn init() {
 
 pub(crate) fn handle_irq() {
     TICKS.fetch_add(1, Ordering::Relaxed);
+    if PREEMPT_ARMED.swap(false, Ordering::AcqRel) {
+        PREEMPT_COUNT.fetch_add(1, Ordering::Relaxed);
+    }
+    // Keep preemption armed for the next timer tick while runtime is ready.
+    if PREEMPT_READY.load(Ordering::Acquire) {
+        PREEMPT_ARMED.store(true, Ordering::Release);
+    }
     let freq = monotonic_frequency().unwrap_or(62_500_000);
     let interval = (freq / 100).max(1);
     unsafe {

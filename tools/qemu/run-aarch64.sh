@@ -34,8 +34,9 @@ else
   ACCEL_ARG="-accel tcg"
 fi
 
+GIC_VERSION="${QEMU_GIC_VERSION:-2}"
 exec "$QEMU" \
-  -machine virt,gic-version=2 \
+  -machine virt,gic-version="$GIC_VERSION" \
   -cpu cortex-a57 \
   -smp "${QEMU_SMP:-2}" \
   -m "${QEMU_MEMORY:-2G}" \
