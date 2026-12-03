@@ -1128,7 +1128,7 @@ impl ProcessScheduler {
     }
 
     pub(crate) fn schedule_next(&mut self) -> Option<ScheduledProcess> {
-        self.schedule_next_on(crate::arch::x86_64::cpu::current_cpu_index())
+        self.schedule_next_on(crate::arch::current::cpu::current_cpu_index())
     }
 
     pub(crate) fn yield_current(
@@ -1136,7 +1136,7 @@ impl ProcessScheduler {
         handle: ProcessThreadHandle,
         context: ProcessSchedulerContext,
     ) -> Option<ScheduledProcess> {
-        let cpu = crate::arch::x86_64::cpu::current_cpu_index();
+        let cpu = crate::arch::current::cpu::current_cpu_index();
         if cpu >= PROCESS_CPU_LIMIT
             || self.current_by_cpu[cpu] != Some(handle.0)
             || !context.0.is_valid()
@@ -1166,7 +1166,7 @@ impl ProcessScheduler {
         context: ProcessSchedulerContext,
         target: ProcessThreadHandle,
     ) -> Option<ScheduledProcess> {
-        let cpu = crate::arch::x86_64::cpu::current_cpu_index();
+        let cpu = crate::arch::current::cpu::current_cpu_index();
         if cpu >= PROCESS_CPU_LIMIT
             || self.current_by_cpu[cpu] != Some(handle.0)
             || handle == target
@@ -1290,7 +1290,7 @@ pub(crate) fn release_process_scheduler_workspace() -> bool {
 }
 
 fn current_process_scheduler_workspace() -> &'static OwnedState<ProcessScheduler> {
-    let instance = crate::arch::x86_64::cpu::current_linux_execution_instance();
+    let instance = crate::arch::current::cpu::current_linux_execution_instance();
     &PROCESS_WORKSPACES[instance]
 }
 
@@ -1301,7 +1301,7 @@ pub(crate) fn schedule_process_on_current_cpu_for_test() -> bool {
 }
 
 pub(crate) fn verify_smp_process_scheduler(remote_operation: u64) -> bool {
-    if crate::arch::x86_64::smp::online_count() == 1 {
+    if crate::arch::current::smp::online_count() == 1 {
         return true;
     }
     let Some(context) = process_user_context([0; 15], 0x1000, 0x2000, 0x202, 0x3000, 0) else {
@@ -1321,7 +1321,7 @@ pub(crate) fn verify_smp_process_scheduler(remote_operation: u64) -> bool {
             || !run_queue.set_priority(second, 10)
             || !run_queue.set_priority(fallback, 0)
             || run_queue.schedule_next()?.handle() != first
-            || !crate::arch::x86_64::smp::execute_runtime_operation(1, remote_operation)
+            || !crate::arch::current::smp::execute_runtime_operation(1, remote_operation)
             || run_queue.current_by_cpu[0] != Some(first.0)
             || run_queue.current_by_cpu[1] != Some(second.0)
             || run_queue.dispatch_count(0) != Some(1)

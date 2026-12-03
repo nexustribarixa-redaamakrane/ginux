@@ -1,4 +1,4 @@
-use crate::{arch::x86_64::cpu, control_abi, domain};
+use crate::{arch::current::cpu, control_abi, domain};
 use core::{
     cell::UnsafeCell,
     sync::atomic::{AtomicBool, Ordering},

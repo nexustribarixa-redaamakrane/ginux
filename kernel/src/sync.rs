@@ -1,4 +1,4 @@
-use core::arch::{asm, x86_64::__cpuid};
+use core::arch::asm;
 use core::cell::UnsafeCell;
 use core::hint::spin_loop;
 use core::marker::PhantomData;
@@ -261,6 +261,7 @@ struct InterruptState {
     enabled: bool,
 }
 
+#[cfg(target_arch = "x86_64")]
 fn disable_interrupts() -> InterruptState {
     let flags: u64;
     // SAFETY: reading RFLAGS and clearing IF are privileged, local-CPU
@@ -274,6 +275,7 @@ fn disable_interrupts() -> InterruptState {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 fn restore_interrupts(state: InterruptState) {
     if state.enabled {
         // SAFETY: this restores the IF state captured by disable_interrupts
@@ -282,8 +284,36 @@ fn restore_interrupts(state: InterruptState) {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+fn disable_interrupts() -> InterruptState {
+    let daif: u64;
+    unsafe {
+        asm!("mrs {}, daif", out(reg) daif, options(nomem, nostack, preserves_flags));
+        asm!("msr daifset, #2", options(nomem, nostack, preserves_flags));
+    }
+    InterruptState {
+        enabled: (daif & (1 << 7)) == 0,
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+fn restore_interrupts(state: InterruptState) {
+    if state.enabled {
+        unsafe { asm!("msr daifclr, #2", options(nomem, nostack, preserves_flags)) };
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
 fn cpu_slot() -> usize {
-    usize::from((__cpuid(1).ebx >> 24) as u8)
+    let leaf = core::arch::x86_64::__cpuid(1);
+    usize::from((leaf.ebx >> 24) as u8)
+}
+
+#[cfg(target_arch = "aarch64")]
+fn cpu_slot() -> usize {
+    let mpidr: u64;
+    unsafe { asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nomem, nostack, preserves_flags)); }
+    (mpidr & 0xff) as usize
 }
 
 fn enter_rank(rank: LockRank) -> u16 {

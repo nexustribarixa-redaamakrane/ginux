@@ -125,7 +125,7 @@ pub(super) fn linux_remote_futex_wait_fast(
         if u64::from(u32::from_ne_bytes(bytes)) != value {
             return Some(LINUX_EAGAIN);
         }
-        crate::arch::x86_64::smp::linux_runtime_thread_slot()?;
+        crate::arch::current::smp::linux_runtime_thread_slot()?;
         if let Some(requested) = requested {
             let expired = if flags & FUTEX_CLOCK_REALTIME == 0 {
                 linux_elapsed_nanoseconds()? >= requested
@@ -160,7 +160,7 @@ pub(super) fn linux_remote_futex_wait_fast(
     if u64::from(u32::from_ne_bytes(bytes)) != value {
         return Some(LINUX_EAGAIN);
     }
-    let remote = crate::arch::x86_64::smp::linux_runtime_thread_slot();
+    let remote = crate::arch::current::smp::linux_runtime_thread_slot();
     if remote.is_none() {
         let cpu = current_linux_runtime_cpu_index();
         if cfg!(feature = "linux-boot-profile")
@@ -177,7 +177,7 @@ pub(super) fn linux_remote_futex_wait_fast(
     if current_linux_runtime_cpu_index() == 0
         && (0..LINUX_THREAD_LIMIT).any(|slot| {
             X86_RUNTIME.LINUX_THREAD_STATES[slot].load(Ordering::Acquire) == LINUX_THREAD_READY
-                && !crate::arch::x86_64::smp::linux_runtime_thread_is_remote(slot)
+                && !crate::arch::current::smp::linux_runtime_thread_is_remote(slot)
         })
     {
         if cfg!(feature = "linux-boot-profile")
@@ -424,7 +424,7 @@ pub(super) fn linux_futex_live_return(
         u64::from(u32::MAX)
     };
     if target.is_none() && current_linux_runtime_cpu_index() == 0 {
-        if crate::arch::x86_64::smp::linux_runtime_thread_slot().is_some() {
+        if crate::arch::current::smp::linux_runtime_thread_slot().is_some() {
             return 0;
         }
         if deadline == 0 {
@@ -440,7 +440,7 @@ pub(super) fn linux_futex_live_return(
     }
     if command == FUTEX_WAIT_BITSET
         && current_linux_runtime_cpu_index() == 0
-        && crate::arch::x86_64::smp::linux_runtime_thread_slot().is_some()
+        && crate::arch::current::smp::linux_runtime_thread_slot().is_some()
     {
         // A remote application CPU can satisfy this wait concurrently. Linux
         // permits a futex wait to return spuriously, so keep the coordinator's

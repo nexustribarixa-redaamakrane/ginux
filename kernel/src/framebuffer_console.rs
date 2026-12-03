@@ -6,7 +6,7 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-use crate::arch::x86_64::pci::{read_mmio_u32, write_mmio_u32};
+use crate::arch::current::pci::{read_mmio_u32, write_mmio_u32};
 use crate::console_font;
 use crate::unicode_tables;
 
@@ -133,7 +133,7 @@ pub(crate) fn install(
     if needed > size_u32 as u64
         || base
             .checked_add(size as u64)
-            .is_none_or(|end| end > crate::arch::x86_64::paging::INITIAL_IDENTITY_LIMIT as u64)
+            .is_none_or(|end| end > crate::arch::current::paging::INITIAL_IDENTITY_LIMIT as u64)
     {
         return false;
     }
@@ -404,9 +404,9 @@ fn put_decimal(info: &ConsoleInfo, mut value: u64) {
 }
 
 fn write_boot_time(info: &ConsoleInfo) {
-    let elapsed = crate::arch::x86_64::timer::timestamp_counter()
+    let elapsed = crate::arch::current::timer::timestamp_counter()
         .saturating_sub(crate::BOOT_TSC.load(Ordering::Relaxed));
-    let frequency = crate::arch::x86_64::timer::monotonic_frequency().unwrap_or(1_000_000_000);
+    let frequency = crate::arch::current::timer::monotonic_frequency().unwrap_or(1_000_000_000);
     let frequency = frequency.max(1);
     let seconds = elapsed / frequency;
     let fraction = (elapsed % frequency).saturating_mul(10_000_000) / frequency;

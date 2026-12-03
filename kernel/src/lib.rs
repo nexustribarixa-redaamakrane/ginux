@@ -53,7 +53,10 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub use pe::rebase_loaded_image;
 
+#[cfg(target_arch = "x86_64")]
 const COM1: u16 = 0x3f8;
+#[cfg(target_arch = "aarch64")]
+const PL011_BASE: usize = 0x0900_0000;
 struct HostControlOwner {
     operator_console_ready: AtomicBool,
     background_domain_output: AtomicBool,
@@ -90,7 +93,7 @@ const Q35_IOMMU_REGISTER_BASE: u64 = 0xfed9_0000;
 const KERNEL_STACK_SIZE: usize = 512 * 1024;
 const KERNEL_STACK_STORAGE_SIZE: usize = PAGE_SIZE + KERNEL_STACK_SIZE + PAGE_SIZE;
 const PERSISTENT_LOCAL_CONFIG_SIZE: usize =
-    arch::x86_64::cpu::PERSISTENT_DOMAIN_CONFIG_SIZE + network::PERSISTENT_NETWORK_CONFIG_SIZE;
+    arch::current::cpu::PERSISTENT_DOMAIN_CONFIG_SIZE + network::PERSISTENT_NETWORK_CONFIG_SIZE;
 const KERNEL_STACK_TOP_OFFSET: usize = PAGE_SIZE + KERNEL_STACK_SIZE;
 pub const BOOT_INFO_MAGIC: u64 = 0x0049_4258_554e_4947;
 pub const BOOT_INFO_VERSION: u32 = 8;
@@ -123,6 +126,7 @@ struct KernelStackOwner([u8; KERNEL_STACK_STORAGE_SIZE]);
 
 static mut KERNEL_STACK: KernelStackOwner = KernelStackOwner([0; KERNEL_STACK_STORAGE_SIZE]);
 
+#[cfg(target_arch = "x86_64")]
 global_asm!(
     r#"
     .text
@@ -141,7 +145,35 @@ ginux_kernel_stack_entry:
     kernel_main = sym kernel_main,
 );
 
+#[cfg(target_arch = "aarch64")]
+global_asm!(
+    r#"
+    .text
+    .global ginux_kernel_stack_entry
+ginux_kernel_stack_entry:
+    adrp x1, {stack}
+    add  x1, x1, :lo12:{stack}
+    add  x1, x1, {stack_size}
+    and  x1, x1, #-16
+    mov  sp, x1
+    mov  x29, xzr
+    mov  x30, xzr
+    bl   {kernel_main}
+1:  wfe
+    b    1b
+"#,
+    stack = sym KERNEL_STACK,
+    stack_size = const KERNEL_STACK_TOP_OFFSET,
+    kernel_main = sym kernel_main,
+);
+
+#[cfg(target_arch = "x86_64")]
 extern "sysv64" {
+    fn ginux_kernel_stack_entry(boot_info: *const BootInfo) -> !;
+}
+
+#[cfg(target_arch = "aarch64")]
+extern "C" {
     fn ginux_kernel_stack_entry(boot_info: *const BootInfo) -> !;
 }
 
@@ -208,12 +240,105 @@ struct MemorySummary {
 ///
 /// `boot_info` must identify a valid, immutable `BootInfo`. Its memory-map
 /// buffer must remain allocated for the lifetime of the kernel.
+#[cfg(target_arch = "x86_64")]
 pub unsafe extern "sysv64" fn kernel_entry(boot_info: *const BootInfo) -> ! {
     ginux_kernel_stack_entry(boot_info)
 }
 
+#[cfg(target_arch = "aarch64")]
+pub unsafe extern "C" fn kernel_entry(boot_info: *const BootInfo) -> ! {
+    ginux_kernel_stack_entry(boot_info)
+}
+
+#[cfg(target_arch = "aarch64")]
+unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
+    arch::current::cpu::architecture::install();
+
+    if boot_info.is_null() {
+        loop { core::hint::spin_loop(); }
+    }
+    let boot_info = &*boot_info;
+    if boot_info.magic != BOOT_INFO_MAGIC || boot_info.version != BOOT_INFO_VERSION {
+        loop { core::hint::spin_loop(); }
+    }
+
+    match arch::current::paging::install_initial_identity_map(
+        boot_info, None, None, None, None, None, None, None,
+    ) {
+        Ok(_) => {}
+        Err(_) => { loop { core::hint::spin_loop(); } }
+    }
+
+    HOST_CONTROL
+        .operator_console_ready
+        .store(true, core::sync::atomic::Ordering::Release);
+    serial_init();
+    serial_write("ginux: aarch64 kernel entered\r\n");
+    let el = arch::current::cpu::architecture::current_el();
+    serial_write("ginux: aarch64 EL=");
+    serial_write_u64(el);
+    serial_write("\r\n");
+    serial_write("ginux: aarch64 exception vectors installed\r\n");
+    serial_write("ginux: aarch64 MMU/paging initialized\r\n");
+
+    if arch::current::gic::init() {
+        serial_write("ginux: aarch64 GIC initialized version=");
+        serial_write_u64(arch::current::gic::version() as u64);
+        serial_write("\r\n");
+    } else {
+        serial_write("ginux: aarch64 GIC init failed\r\n");
+    }
+
+    arch::current::timer::init();
+    serial_write("ginux: aarch64 timer initialized\r\n");
+    if let Some(freq) = arch::current::timer::monotonic_frequency() {
+        serial_write("ginux: aarch64 timer frequency=");
+        serial_write_u64(freq);
+        serial_write("\r\n");
+    }
+
+    // Wait briefly for timer IRQ to fire.
+    let start = arch::current::timer::ticks();
+    for _ in 0..5_000_000u64 {
+        if arch::current::timer::ticks() > start { break; }
+        core::hint::spin_loop();
+    }
+    if arch::current::timer::ticks() > start {
+        serial_write("ginux: aarch64 timer IRQ observed\r\n");
+    } else {
+        serial_write("ginux: aarch64 timer IRQ not observed\r\n");
+    }
+
+    // Best-effort SMP bring-up on QEMU virt.
+    arch::current::smp::start_application_processors(
+        arch::current::acpi::PlatformInfo {
+            local_apic_address: 0,
+            local_apic_count: 1,
+            io_apic_address: 0,
+            io_apic_gsi_base: 0,
+            has_interrupt_overrides: false,
+            has_iommu: false,
+            first_iommu_register_base: 0,
+        },
+        &arch::current::apic::LocalApic {
+            id: 0,
+            mode: arch::current::apic::Mode::XApic,
+            physical_base: 0,
+        },
+    );
+    serial_write("ginux: aarch64 SMP online=");
+    serial_write_u64(arch::current::smp::online_count() as u64);
+    serial_write("\r\n");
+
+    serial_write("ginux: aarch64 bring-up reached idle loop\r\n");
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
 unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
-    let kernel_boot_started = arch::x86_64::timer::timestamp_counter();
+    let kernel_boot_started = arch::current::timer::timestamp_counter();
     BOOT_TSC.store(kernel_boot_started, Ordering::Relaxed);
     serial_init();
     serial_write_early(b"ginux: booting\r\n");
@@ -251,7 +376,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     }
     if !initialize_linux_realtime(
         boot_info.unix_time,
-        arch::x86_64::timer::timestamp_counter(),
+        arch::current::timer::timestamp_counter(),
     ) {
         kernel_fail("ginux: invalid realtime clock handoff\r\n");
     }
@@ -266,7 +391,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     else {
         kernel_fail("ginux: invalid loaded EFI image bounds\r\n");
     };
-    if boot_info.image_base.is_null() || image_end >= arch::x86_64::paging::INITIAL_IDENTITY_LIMIT {
+    if boot_info.image_base.is_null() || image_end >= arch::current::paging::INITIAL_IDENTITY_LIMIT {
         kernel_fail("ginux: loaded EFI image is outside the identity map\r\n");
     }
     let Some(image) = pe::inspect(boot_info.image_base, boot_info.image_size) else {
@@ -286,7 +411,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         boot_info.manifest_size,
         &boot_info.manifest_sha256,
         &boot_info.manifest_signature,
-        arch::x86_64::paging::INITIAL_IDENTITY_LIMIT,
+        arch::current::paging::INITIAL_IDENTITY_LIMIT,
     ) else {
         kernel_fail("ginux: invalid measured boot manifest\r\n");
     };
@@ -310,7 +435,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     if !boot_manifest.bundle_matches(
         boot_info.control_plane_bundle,
         boot_info.control_plane_bundle_size,
-        arch::x86_64::paging::INITIAL_IDENTITY_LIMIT,
+        arch::current::paging::INITIAL_IDENTITY_LIMIT,
     ) {
         kernel_fail("ginux: control-plane bundle measurement failed\r\n");
     }
@@ -318,7 +443,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     if !boot_manifest.controller_matches(
         boot_info.controller_runtime,
         boot_info.controller_runtime_size,
-        arch::x86_64::paging::INITIAL_IDENTITY_LIMIT,
+        arch::current::paging::INITIAL_IDENTITY_LIMIT,
     ) {
         kernel_fail("ginux: controller runtime measurement failed\r\n");
     }
@@ -326,7 +451,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     if !boot_manifest.root_matches(
         boot_info.root_image,
         boot_info.root_image_size,
-        arch::x86_64::paging::INITIAL_IDENTITY_LIMIT,
+        arch::current::paging::INITIAL_IDENTITY_LIMIT,
     ) {
         kernel_fail("ginux: root-image measurement failed\r\n");
     }
@@ -334,7 +459,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     if !boot_manifest.verify_root_rejection(
         boot_info.root_image,
         boot_info.root_image_size,
-        arch::x86_64::paging::INITIAL_IDENTITY_LIMIT,
+        arch::current::paging::INITIAL_IDENTITY_LIMIT,
     ) {
         kernel_fail("ginux: modified root-image measurement accepted\r\n");
     }
@@ -344,10 +469,10 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     }
     serial_write("ginux: OCI images require runtime registry ingestion\r\n");
 
-    let Some(virtio_block) = arch::x86_64::pci::discover_virtio_block() else {
+    let Some(virtio_block) = arch::current::pci::discover_virtio_block() else {
         kernel_fail("ginux: modern virtio block device discovery failed\r\n");
     };
-    if !arch::x86_64::pci::verify_parser_rejections(virtio_block) {
+    if !arch::current::pci::verify_parser_rejections(virtio_block) {
         kernel_fail("ginux: malformed virtio PCI configuration accepted\r\n");
     }
     let Some((virtio_common_physical, virtio_common_length)) = virtio_block.common_region() else {
@@ -359,15 +484,15 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     let Some((virtio_msix_physical, virtio_msix_length)) = virtio_block.msix_mmio_span() else {
         kernel_fail("ginux: invalid virtio MSI-X MMIO span\r\n");
     };
-    let Some(virtio_network) = arch::x86_64::pci::discover_virtio_network() else {
+    let Some(virtio_network) = arch::current::pci::discover_virtio_network() else {
         kernel_fail("ginux: modern virtio network device discovery failed\r\n");
     };
     let virtio_network_parser_valid =
-        arch::x86_64::pci::verify_network_parser_rejections(virtio_network);
+        arch::current::pci::verify_network_parser_rejections(virtio_network);
     let virtio_network_firmware_command =
-        arch::x86_64::pci::network_function_command(virtio_network);
+        arch::current::pci::network_function_command(virtio_network);
     let virtio_network_revoked =
-        virtio_network_parser_valid && arch::x86_64::pci::revoke_network_function(virtio_network);
+        virtio_network_parser_valid && arch::current::pci::revoke_network_function(virtio_network);
     if !virtio_network_parser_valid || !virtio_network_revoked {
         serial_write("ginux: virtio network parser/revoked/firmware-command: ");
         serial_write_u64(u64::from(virtio_network_parser_valid));
@@ -421,10 +546,10 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     let kernel_stack_guard = stack_start;
     let kernel_stack_start = stack_start + PAGE_SIZE;
     let kernel_stack_upper_guard = stack_start + KERNEL_STACK_TOP_OFFSET;
-    let double_fault_guard = arch::x86_64::cpu::double_fault_guard_page();
-    let nmi_guard = arch::x86_64::cpu::nmi_guard_page();
-    let machine_check_guard = arch::x86_64::cpu::machine_check_guard_page();
-    let privilege_stack_guard = arch::x86_64::cpu::privilege_stack_guard_page();
+    let double_fault_guard = arch::current::cpu::double_fault_guard_page();
+    let nmi_guard = arch::current::cpu::nmi_guard_page();
+    let machine_check_guard = arch::current::cpu::machine_check_guard_page();
+    let privilege_stack_guard = arch::current::cpu::privilege_stack_guard_page();
     RESET_SYSTEM.store(boot_info.reset_system as usize as u64, Ordering::Relaxed);
     let required_addresses = [
         kernel_main as *const () as usize,
@@ -447,26 +572,26 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         boot_info.root_image as usize,
         boot_info.root_image as usize + boot_info.root_image_size - 1,
         privilege_stack_guard + PAGE_SIZE,
-        arch::x86_64::cpu::privilege_stack_top() - 1,
+        arch::current::cpu::privilege_stack_top() - 1,
         double_fault_guard + PAGE_SIZE,
-        arch::x86_64::cpu::double_fault_stack_top() - 1,
+        arch::current::cpu::double_fault_stack_top() - 1,
         nmi_guard + PAGE_SIZE,
-        arch::x86_64::cpu::nmi_stack_top() - 1,
+        arch::current::cpu::nmi_stack_top() - 1,
         machine_check_guard + PAGE_SIZE,
-        arch::x86_64::cpu::machine_check_stack_top() - 1,
+        arch::current::cpu::machine_check_stack_top() - 1,
     ];
-    let cpu_guard_pages = arch::x86_64::cpu::stack_guard_pages();
+    let cpu_guard_pages = arch::current::cpu::stack_guard_pages();
     let mut guard_pages = [0; 3 + 4 * 10];
     guard_pages[0] = 0;
     guard_pages[1] = kernel_stack_guard;
     guard_pages[2] = kernel_stack_upper_guard;
     guard_pages[3..].copy_from_slice(&cpu_guard_pages);
 
-    if !arch::x86_64::smp::prepare_trampoline() {
+    if !arch::current::smp::prepare_trampoline() {
         kernel_fail("ginux: application-processor trampoline preparation failed\r\n");
     }
 
-    if !arch::x86_64::cpu::enable_execute_disable() {
+    if !arch::current::cpu::enable_execute_disable() {
         kernel_fail("ginux: execute-disable unavailable or inactive\r\n");
     }
 
@@ -474,7 +599,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     // addresses and the page-table objects are checked against the complete
     // transitional identity-map range before CR3 is changed.
     let result = unsafe {
-        arch::x86_64::paging::install_initial_identity_map(
+        arch::current::paging::install_initial_identity_map(
             boot_info,
             &image,
             &required_addresses,
@@ -490,7 +615,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
             ],
         )
     };
-    let Ok(arch::x86_64::paging::InitialMmioMappings {
+    let Ok(arch::current::paging::InitialMmioMappings {
         block_transport: virtio_mmio,
         block_msix: virtio_msix_mmio,
         iommu: iommu_mmio,
@@ -543,67 +668,67 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     serial_write("ginux: controller framebuffer mode and pixel bounds validated\r\n");
     serial_write("ginux: normalized keyboard and pointer queues validated\r\n");
     serial_write("ginux: controller input overflow and reset validated\r\n");
-    if !arch::x86_64::cpu::execute_disable_enabled()
-        || !arch::x86_64::paging::identity_map_obeys_wx(boot_info, &image)
+    if !arch::current::cpu::execute_disable_enabled()
+        || !arch::current::paging::identity_map_obeys_wx(boot_info, &image)
     {
         kernel_fail("ginux: kernel identity-map W^X inactive\r\n");
     }
     serial_write("ginux: NX-by-default identity map active\r\n");
-    if !arch::x86_64::paging::direct_map_alias_is_valid() {
+    if !arch::current::paging::direct_map_alias_is_valid() {
         kernel_fail("ginux: higher-half direct-map alias invalid\r\n");
     }
     serial_write("ginux: supervisor-only higher-half direct map active\r\n");
-    if !arch::x86_64::paging::direct_map_translation_is_bounded() {
+    if !arch::current::paging::direct_map_translation_is_bounded() {
         kernel_fail("ginux: direct-map translation bounds invalid\r\n");
     }
     serial_write("ginux: bounded direct-map translation verified\r\n");
     serial_write("ginux: PE executable identity pages read-only\r\n");
     serial_write("ginux: PE image section permissions enforced\r\n");
-    if !arch::x86_64::paging::identity_range_is_read_only_data(
+    if !arch::current::paging::identity_range_is_read_only_data(
         boot_info.manifest as usize,
         boot_info.manifest_size,
-    ) || !arch::x86_64::paging::identity_range_is_read_only_data(
+    ) || !arch::current::paging::identity_range_is_read_only_data(
         boot_info.control_plane_bundle as usize,
         boot_info.control_plane_bundle_size,
-    ) || !arch::x86_64::paging::identity_range_is_read_only_data(
+    ) || !arch::current::paging::identity_range_is_read_only_data(
         boot_info.controller_runtime as usize,
         boot_info.controller_runtime_size,
-    ) || !arch::x86_64::paging::identity_range_is_read_only_data(
+    ) || !arch::current::paging::identity_range_is_read_only_data(
         boot_info.root_image as usize,
         boot_info.root_image_size,
     ) {
         kernel_fail("ginux: boot policy inputs remain mutable or executable\r\n");
     }
     serial_write("ginux: boot policy inputs immutable and non-executable\r\n");
-    if !arch::x86_64::paging::supervisor_write_protect_enabled() {
+    if !arch::current::paging::supervisor_write_protect_enabled() {
         kernel_fail("ginux: supervisor write protection inactive\r\n");
     }
     serial_write("ginux: supervisor write protection active\r\n");
-    if !arch::x86_64::paging::static_page_tables_are_read_only() {
+    if !arch::current::paging::static_page_tables_are_read_only() {
         kernel_fail("ginux: static kernel page tables remain writable\r\n");
     }
     serial_write("ginux: static kernel page tables sealed read-only\r\n");
-    if !arch::x86_64::cpu::enable_supervisor_execution_prevention() {
+    if !arch::current::cpu::enable_supervisor_execution_prevention() {
         kernel_fail("ginux: SMEP unavailable or inactive\r\n");
     }
     serial_write("ginux: supervisor execution prevention active\r\n");
-    if !arch::x86_64::cpu::enable_supervisor_access_prevention() {
+    if !arch::current::cpu::enable_supervisor_access_prevention() {
         kernel_fail("ginux: SMAP unavailable or inactive\r\n");
     }
     serial_write("ginux: supervisor access prevention active\r\n");
-    if !arch::x86_64::cpu::enable_user_mode_instruction_prevention() {
+    if !arch::current::cpu::enable_user_mode_instruction_prevention() {
         kernel_fail("ginux: UMIP unavailable or inactive\r\n");
     }
-    let _ = arch::x86_64::cpu::enable_extended_user_state();
+    let _ = arch::current::cpu::enable_extended_user_state();
     serial_write("ginux: user-mode instruction prevention active\r\n");
     serial_write("ginux: null and bidirectional stack guard pages active\r\n");
     if !cfg!(feature = "verification-boot") {
         serial_write_early(b"ginux: memory protections ready\r\n");
     }
 
-    let Some(platform) = arch::x86_64::acpi::discover(
+    let Some(platform) = arch::current::acpi::discover(
         boot_info.acpi_rsdp,
-        arch::x86_64::paging::INITIAL_IDENTITY_LIMIT,
+        arch::current::paging::INITIAL_IDENTITY_LIMIT,
     ) else {
         kernel_fail("ginux: ACPI platform discovery failed\r\n");
     };
@@ -632,16 +757,16 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     serial_write("\r\nginux: first remapping unit includes all PCI devices: ");
     serial_write_u64(u64::from(platform.first_iommu_include_all));
     if platform.first_iommu_register_base != Q35_IOMMU_REGISTER_BASE
-        || !arch::x86_64::acpi::verify_malformed_dmar_rejected(
-            arch::x86_64::paging::INITIAL_IDENTITY_LIMIT,
+        || !arch::current::acpi::verify_malformed_dmar_rejected(
+            arch::current::paging::INITIAL_IDENTITY_LIMIT,
         )
     {
         kernel_fail("\r\nginux: ACPI DMAR validation invariant failed\r\n");
     }
     serial_write("\r\nginux: malformed DMAR structures rejected");
-    if !arch::x86_64::paging::mmio_mapping_is_writable(iommu_mmio)
-        || !arch::x86_64::paging::mmio_identity_alias_is_absent(iommu_mmio)
-        || !arch::x86_64::paging::mmio_translation_is_bounded(
+    if !arch::current::paging::mmio_mapping_is_writable(iommu_mmio)
+        || !arch::current::paging::mmio_identity_alias_is_absent(iommu_mmio)
+        || !arch::current::paging::mmio_translation_is_bounded(
             iommu_mmio,
             platform.first_iommu_register_base,
             PAGE_SIZE,
@@ -650,11 +775,11 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         kernel_fail("\r\nginux: IOMMU MMIO mapping invariant failed\r\n");
     }
     let Some(iommu_capabilities) =
-        arch::x86_64::iommu::probe(platform.first_iommu_register_base, iommu_mmio)
+        arch::current::iommu::probe(platform.first_iommu_register_base, iommu_mmio)
     else {
         kernel_fail("\r\nginux: IOMMU capability probe failed\r\n");
     };
-    let Some(virtio_iommu_profile) = arch::x86_64::iommu::DeviceTranslationProfile::new(
+    let Some(virtio_iommu_profile) = arch::current::iommu::DeviceTranslationProfile::new(
         platform.first_iommu_register_base,
         iommu_mmio,
         iommu_capabilities,
@@ -664,7 +789,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     ) else {
         kernel_fail("\r\nginux: virtio IOMMU translation profile invalid\r\n");
     };
-    let Some(virtio_network_iommu_profile) = arch::x86_64::iommu::DeviceTranslationProfile::new(
+    let Some(virtio_network_iommu_profile) = arch::current::iommu::DeviceTranslationProfile::new(
         platform.first_iommu_register_base,
         iommu_mmio,
         iommu_capabilities,
@@ -694,23 +819,23 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     serial_write("\r\n");
     serial_write("ginux: ACPI tables use higher-half direct map\r\n");
 
-    if !arch::x86_64::cpu::install() {
+    if !arch::current::cpu::install() {
         kernel_fail("ginux: architectural exception gates invalid\r\n");
     }
     serial_write("ginux: GDT/TSS/IDT active\r\n");
-    if !arch::x86_64::cpu::task_register_denies_user_io() {
+    if !arch::current::cpu::task_register_denies_user_io() {
         kernel_fail("ginux: user I/O-port isolation inactive\r\n");
     }
     serial_write("ginux: user I/O-port access denied\r\n");
     serial_write("ginux: architectural exception gates active\r\n");
-    if !arch::x86_64::cpu::verify_breakpoint() {
+    if !arch::current::cpu::verify_breakpoint() {
         kernel_fail("ginux: breakpoint exception test failed\r\n");
     }
 
-    let Some(local_apic) = arch::x86_64::apic::discover() else {
+    let Some(local_apic) = arch::current::apic::discover() else {
         kernel_fail("ginux: enabled local APIC not found\r\n");
     };
-    if local_apic.mode == arch::x86_64::apic::Mode::XApic
+    if local_apic.mode == arch::current::apic::Mode::XApic
         && local_apic.physical_base != platform.local_apic_address
     {
         kernel_fail("ginux: CPUID/MSR and ACPI disagree on local APIC\r\n");
@@ -722,27 +847,27 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     serial_write_u64(u64::from(local_apic.id));
     serial_write("\r\nginux: local APIC mode: ");
     match local_apic.mode {
-        arch::x86_64::apic::Mode::XApic => serial_write("xAPIC"),
-        arch::x86_64::apic::Mode::X2Apic => serial_write("x2APIC"),
+        arch::current::apic::Mode::XApic => serial_write("xAPIC"),
+        arch::current::apic::Mode::X2Apic => serial_write("x2APIC"),
     }
     serial_write("\r\nginux: local APIC physical base: ");
     serial_write_u64(local_apic.physical_base);
     serial_write("\r\n");
     serial_write("ginux: local APIC uses higher-half direct map\r\n");
 
-    if !arch::x86_64::smp::start_application_processors(platform, &local_apic) {
+    if !arch::current::smp::start_application_processors(platform, &local_apic) {
         kernel_fail("ginux: application-processor startup failed\r\n");
     }
     serial_write("ginux: online processors: ");
-    serial_write_usize(arch::x86_64::smp::online_count());
+    serial_write_usize(arch::current::smp::online_count());
     serial_write("\r\n");
-    if !arch::x86_64::smp::verify_cross_cpu_mechanisms() {
+    if !arch::current::smp::verify_cross_cpu_mechanisms() {
         kernel_fail("ginux: cross-CPU interrupt mechanisms failed\r\n");
     }
     serial_write("ginux: cross-CPU interrupts and invalidation verified\r\n");
     serial_write("ginux: concurrent processor execution verified\r\n");
 
-    let timers = arch::x86_64::timer::discover();
+    let timers = arch::current::timer::discover();
     serial_write("ginux: timer capabilities discovered\r\nginux: invariant TSC: ");
     serial_write(if timers.invariant_tsc {
         "advertised"
@@ -757,13 +882,13 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     });
     serial_write("\r\nginux: TSC frequency source: ");
     match timers.frequency_source {
-        arch::x86_64::timer::FrequencySource::ArchitecturalRatio => {
+        arch::current::timer::FrequencySource::ArchitecturalRatio => {
             serial_write("architectural-ratio")
         }
-        arch::x86_64::timer::FrequencySource::NominalProcessorFrequency => {
+        arch::current::timer::FrequencySource::NominalProcessorFrequency => {
             serial_write("nominal-processor-frequency")
         }
-        arch::x86_64::timer::FrequencySource::Unavailable => serial_write("unavailable"),
+        arch::current::timer::FrequencySource::Unavailable => serial_write("unavailable"),
     }
     if let Some(frequency) = timers.frequency_hz {
         serial_write("\r\nginux: reported TSC Hz: ");
@@ -775,9 +900,9 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     // environment. The checked direct map covers the asserted xAPIC MMIO
     // limit, and no other kernel component uses the PIT or APIC timer.
     let Some(apic_timer) = (unsafe {
-        arch::x86_64::timer::calibrate_local_apic(
+        arch::current::timer::calibrate_local_apic(
             &local_apic,
-            arch::x86_64::paging::INITIAL_IDENTITY_LIMIT,
+            arch::current::paging::INITIAL_IDENTITY_LIMIT,
         )
     }) else {
         kernel_fail("ginux: local APIC timer calibration failed\r\n");
@@ -792,7 +917,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
 
     // SAFETY: The timer vector and APIC are exclusively owned during this
     // single-processor boot test. The routine restores CLI state before return.
-    if !unsafe { arch::x86_64::timer::verify_local_apic_interrupt(&local_apic, &apic_timer) } {
+    if !unsafe { arch::current::timer::verify_local_apic_interrupt(&local_apic, &apic_timer) } {
         kernel_fail("ginux: local APIC timer interrupt failed\r\n");
     }
     serial_write("ginux: local APIC timer interrupt handled\r\n");
@@ -808,8 +933,8 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         virtio_block.bus,
         virtio_block.device,
         virtio_block.function,
-    ) || !arch::x86_64::acpi::verify_dmar_scope_resolution(
-        arch::x86_64::paging::INITIAL_IDENTITY_LIMIT,
+    ) || !arch::current::acpi::verify_dmar_scope_resolution(
+        arch::current::paging::INITIAL_IDENTITY_LIMIT,
     ) {
         kernel_fail("\r\nginux: virtio IOMMU source-scope resolution failed\r\n");
     }
@@ -828,7 +953,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
             virtio_network.device,
             virtio_network.function,
         )
-        || !arch::x86_64::pci::network_function_is_disabled(virtio_network)
+        || !arch::current::pci::network_function_is_disabled(virtio_network)
     {
         kernel_fail("\r\nginux: virtio network discovery invariant failed\r\n");
     }
@@ -886,9 +1011,9 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         "unmasked"
     });
     serial_write("\r\nginux: disabled virtio MSI-X capability validated\r\n");
-    if !arch::x86_64::paging::mmio_mapping_is_valid(virtio_mmio)
-        || !arch::x86_64::paging::mmio_mapping_is_valid(virtio_msix_mmio)
-        || !arch::x86_64::paging::mmio_mappings_are_exact([
+    if !arch::current::paging::mmio_mapping_is_valid(virtio_mmio)
+        || !arch::current::paging::mmio_mapping_is_valid(virtio_msix_mmio)
+        || !arch::current::paging::mmio_mappings_are_exact([
             virtio_mmio,
             virtio_msix_mmio,
             iommu_mmio,
@@ -897,13 +1022,13 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
             virtio_network_notify_mmio,
             virtio_network_msix_mmio,
         ])
-        || !arch::x86_64::paging::mmio_identity_alias_is_absent(virtio_msix_mmio)
-        || !arch::x86_64::paging::mmio_translation_is_bounded(
+        || !arch::current::paging::mmio_identity_alias_is_absent(virtio_msix_mmio)
+        || !arch::current::paging::mmio_translation_is_bounded(
             virtio_mmio,
             virtio_mmio_physical,
             virtio_mmio_length,
         )
-        || !arch::x86_64::paging::mmio_translation_is_bounded(
+        || !arch::current::paging::mmio_translation_is_bounded(
             virtio_msix_mmio,
             virtio_msix_physical,
             virtio_msix_length,
@@ -917,10 +1042,10 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         || virtio_mmio
             .address(virtio_common_physical, virtio_common_length)
             .is_none()
-        || !arch::x86_64::paging::mmio_mapping_is_valid(virtio_network_common_mmio)
-        || !arch::x86_64::paging::mmio_mapping_is_writable(virtio_network_common_mmio)
-        || !arch::x86_64::paging::mmio_identity_alias_is_absent(virtio_network_common_mmio)
-        || !arch::x86_64::paging::mmio_translation_is_bounded(
+        || !arch::current::paging::mmio_mapping_is_valid(virtio_network_common_mmio)
+        || !arch::current::paging::mmio_mapping_is_writable(virtio_network_common_mmio)
+        || !arch::current::paging::mmio_identity_alias_is_absent(virtio_network_common_mmio)
+        || !arch::current::paging::mmio_translation_is_bounded(
             virtio_network_common_mmio,
             virtio_network_common_physical,
             virtio_network_common_length,
@@ -928,10 +1053,10 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         || virtio_network_common_mmio
             .address(virtio_network_common_physical, virtio_network_common_length)
             .is_none()
-        || !arch::x86_64::paging::mmio_mapping_is_valid(virtio_network_device_mmio)
-        || arch::x86_64::paging::mmio_mapping_is_writable(virtio_network_device_mmio)
-        || !arch::x86_64::paging::mmio_identity_alias_is_absent(virtio_network_device_mmio)
-        || !arch::x86_64::paging::mmio_translation_is_bounded(
+        || !arch::current::paging::mmio_mapping_is_valid(virtio_network_device_mmio)
+        || arch::current::paging::mmio_mapping_is_writable(virtio_network_device_mmio)
+        || !arch::current::paging::mmio_identity_alias_is_absent(virtio_network_device_mmio)
+        || !arch::current::paging::mmio_translation_is_bounded(
             virtio_network_device_mmio,
             virtio_network_device_physical,
             virtio_network_device_length,
@@ -939,16 +1064,16 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         || virtio_network_device_mmio
             .address(virtio_network_device_physical, virtio_network_device_length)
             .is_none()
-        || !arch::x86_64::paging::mmio_mapping_is_writable(virtio_network_notify_mmio)
-        || !arch::x86_64::paging::mmio_identity_alias_is_absent(virtio_network_notify_mmio)
-        || !arch::x86_64::paging::mmio_translation_is_bounded(
+        || !arch::current::paging::mmio_mapping_is_writable(virtio_network_notify_mmio)
+        || !arch::current::paging::mmio_identity_alias_is_absent(virtio_network_notify_mmio)
+        || !arch::current::paging::mmio_translation_is_bounded(
             virtio_network_notify_mmio,
             virtio_network_notify_physical,
             virtio_network_notify_length,
         )
-        || !arch::x86_64::paging::mmio_mapping_is_writable(virtio_network_msix_mmio)
-        || !arch::x86_64::paging::mmio_identity_alias_is_absent(virtio_network_msix_mmio)
-        || !arch::x86_64::paging::mmio_translation_is_bounded(
+        || !arch::current::paging::mmio_mapping_is_writable(virtio_network_msix_mmio)
+        || !arch::current::paging::mmio_identity_alias_is_absent(virtio_network_msix_mmio)
+        || !arch::current::paging::mmio_translation_is_bounded(
             virtio_network_msix_mmio,
             virtio_network_msix_physical,
             virtio_network_msix_length,
@@ -977,20 +1102,20 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     serial_write("ginux: bounded uncached virtio-net notification mapping active\r\n");
     serial_write("ginux: bounded uncached virtio-net MSI-X mapping active\r\n");
     serial_write("ginux: virtio-net cacheable alias absent\r\n");
-    let Some(virtio_network_initialization) = arch::x86_64::pci::initialize_network_without_dma(
+    let Some(virtio_network_initialization) = arch::current::pci::initialize_network_without_dma(
         virtio_network,
         virtio_network_common_mmio,
         virtio_network_device_mmio,
     ) else {
         kernel_fail("ginux: virtio network initialization failed\r\n");
     };
-    if !arch::x86_64::pci::verify_network_feature_rejections(
+    if !arch::current::pci::verify_network_feature_rejections(
         virtio_network_initialization.offered_features,
         virtio_network_initialization.accepted_features,
-    ) || !arch::x86_64::pci::network_function_is_disabled(virtio_network)
-        || !arch::x86_64::pci::verify_network_queue_rejections(virtio_network_initialization)
-        || !arch::x86_64::pci::network_device_is_reset(virtio_network, virtio_network_common_mmio)
-        || !arch::x86_64::pci::network_msix_is_disabled(virtio_network)
+    ) || !arch::current::pci::network_function_is_disabled(virtio_network)
+        || !arch::current::pci::verify_network_queue_rejections(virtio_network_initialization)
+        || !arch::current::pci::network_device_is_reset(virtio_network, virtio_network_common_mmio)
+        || !arch::current::pci::network_msix_is_disabled(virtio_network)
         || virtio_network_notify_mmio
             .address(virtio_network_initialization.receive_notification, 2)
             .is_none()
@@ -1027,18 +1152,18 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     serial_write("\r\nginux: virtio-net platform DMA negotiation validated");
     serial_write("\r\nginux: invalid virtio-net feature sets rejected");
     serial_write("\r\nginux: virtio-net returned to reset with PCI decoding disabled\r\n");
-    if !arch::x86_64::pci::verify_network_msix_programming_rejections(
+    if !arch::current::pci::verify_network_msix_programming_rejections(
         virtio_network,
         virtio_network_msix_mmio,
-    ) || !arch::x86_64::pci::program_masked_network_msix_vectors(
-        virtio_network,
-        virtio_network_msix_mmio,
-        local_apic.id,
-    ) || !arch::x86_64::pci::network_msix_vectors_are_masked(
+    ) || !arch::current::pci::program_masked_network_msix_vectors(
         virtio_network,
         virtio_network_msix_mmio,
         local_apic.id,
-    ) || !arch::x86_64::pci::network_function_is_disabled(virtio_network)
+    ) || !arch::current::pci::network_msix_vectors_are_masked(
+        virtio_network,
+        virtio_network_msix_mmio,
+        local_apic.id,
+    ) || !arch::current::pci::network_function_is_disabled(virtio_network)
     {
         kernel_fail("ginux: masked virtio-net MSI-X programming failed\r\n");
     }
@@ -1046,10 +1171,10 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     serial_write("ginux: masked virtio-net RX/TX MSI-X vectors programmed\r\n");
     serial_write("ginux: virtio-net MSI-X remained globally disabled\r\n");
     serial_write("ginux: virtio-net remained reset and DMA-disabled after MSI-X setup\r\n");
-    if !arch::x86_64::pci::verify_msix_programming_rejections(virtio_block, virtio_msix_mmio) {
+    if !arch::current::pci::verify_msix_programming_rejections(virtio_block, virtio_msix_mmio) {
         kernel_fail("ginux: invalid MSI-X programming mutated table\r\n");
     }
-    if !arch::x86_64::pci::program_masked_msix_vector(
+    if !arch::current::pci::program_masked_msix_vector(
         virtio_block,
         virtio_msix_mmio,
         0,
@@ -1062,11 +1187,11 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     serial_write("ginux: kernel-owned MSI-X vector programmed masked\r\n");
     serial_write("ginux: MSI-X function remained disabled\r\n");
     let Some(virtio_initialization) =
-        arch::x86_64::pci::initialize_without_dma(virtio_block, virtio_mmio)
+        arch::current::pci::initialize_without_dma(virtio_block, virtio_mmio)
     else {
         kernel_fail("ginux: virtio block initialization failed\r\n");
     };
-    if !arch::x86_64::pci::verify_feature_rejections(
+    if !arch::current::pci::verify_feature_rejections(
         virtio_initialization.offered_features,
         virtio_initialization.accepted_features,
     ) {
@@ -1209,7 +1334,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         kernel_fail("\r\nginux: runtime volume DMA quarantine invariant failed\r\n");
     }
     serial_write("\r\nginux: failed runtime volume DMA retirement quarantined");
-    if !arch::x86_64::cpu::verify_linux_mmap_frame_quota() {
+    if !arch::current::cpu::verify_linux_mmap_frame_quota() {
         kernel_fail("\r\nginux: Linux mmap domain quota invalid\r\n");
     }
     serial_write("\r\nginux: Linux mmap domain quota enforced atomically");
@@ -1227,7 +1352,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         kernel_fail("\r\nginux: Linux SysV domain quota invalid\r\n");
     }
     serial_write("\r\nginux: Linux SysV domain quota enforced independently");
-    if !arch::x86_64::pci::verify_queue_rejections() {
+    if !arch::current::pci::verify_queue_rejections() {
         kernel_fail("\r\nginux: virtio queue contract invalid\r\n");
     }
     let Some([virtio_dma_frame, iommu_guard_frame]) =
@@ -1241,7 +1366,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     ) {
         kernel_fail("\r\nginux: virtio DMA and guard frame ownership invalid\r\n");
     }
-    let Some(iommu_translation) = arch::x86_64::iommu::build_inactive_translation(
+    let Some(iommu_translation) = arch::current::iommu::build_inactive_translation(
         iommu_capabilities,
         virtio_block.bus,
         virtio_block.device,
@@ -1251,11 +1376,11 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         kernel_fail("\r\nginux: inactive IOMMU translation construction failed\r\n");
     };
     if !iommu_translation.is_exact(virtio_dma_frame)
-        || !arch::x86_64::iommu::verify_inactive_translation_rejections(
+        || !arch::current::iommu::verify_inactive_translation_rejections(
             iommu_capabilities,
             virtio_dma_frame,
         )
-        || arch::x86_64::iommu::probe(platform.first_iommu_register_base, iommu_mmio).is_none()
+        || arch::current::iommu::probe(platform.first_iommu_register_base, iommu_mmio).is_none()
     {
         kernel_fail("\r\nginux: inactive IOMMU translation invariant failed\r\n");
     }
@@ -1268,15 +1393,15 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     serial_write("\r\nginux: one-page identity DMA translation encoded exactly");
     serial_write("\r\nginux: invalid IOMMU table inputs rejected");
     serial_write("\r\nginux: IOMMU hardware state unchanged after table construction");
-    if !arch::x86_64::iommu::verify_failed_activation_retirement(
+    if !arch::current::iommu::verify_failed_activation_retirement(
         iommu_capabilities,
         virtio_dma_frame,
     ) {
         kernel_fail("\r\nginux: failed IOMMU activation retirement invariant failed\r\n");
     }
     serial_write("\r\nginux: failed IOMMU activation rollback quarantined");
-    let arch::x86_64::iommu::TranslationActivation::Active(iommu_active) =
-        arch::x86_64::iommu::activate_translation(
+    let arch::current::iommu::TranslationActivation::Active(iommu_active) =
+        arch::current::iommu::activate_translation(
             platform.first_iommu_register_base,
             iommu_mmio,
             iommu_capabilities,
@@ -1306,7 +1431,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         // SAFETY: This deliberately invalid DMA request is restricted to the
         // verification image. Normal boots never provoke a hardware fault.
         let Some(mut fault_probe) = (unsafe {
-            arch::x86_64::pci::VirtioBlockBackend::start(
+            arch::current::pci::VirtioBlockBackend::start(
                 virtio_block,
                 virtio_mmio,
                 virtio_dma_frame.address(),
@@ -1353,7 +1478,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     // direct-map alias covers the complete physical frame, and the lease stays
     // live until the device has reset and bus mastering is disabled.
     let Some(virtio_read) = (unsafe {
-        arch::x86_64::pci::read_blank_sector_interrupt(
+        arch::current::pci::read_blank_sector_interrupt(
             virtio_block,
             virtio_mmio,
             virtio_msix_mmio,
@@ -1378,7 +1503,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     // revocation. The same exclusive lease remains live and is reused by the
     // persistent backend until `finish` proves teardown.
     let Some(mut persistent_block) = (unsafe {
-        arch::x86_64::pci::VirtioBlockBackend::start(
+        arch::current::pci::VirtioBlockBackend::start(
             virtio_block,
             virtio_mmio,
             virtio_dma_frame.address(),
@@ -1422,7 +1547,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     }
     serial_write("\r\nginux: persistent virtio device reset and bus mastering revoked");
     if !iommu_active.finish()
-        || arch::x86_64::iommu::probe(platform.first_iommu_register_base, iommu_mmio).is_none()
+        || arch::current::iommu::probe(platform.first_iommu_register_base, iommu_mmio).is_none()
     {
         kernel_fail("\r\nginux: IOMMU translation teardown failed\r\n");
     }
@@ -1447,9 +1572,9 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     serial_write("\r\nginux: virtio DMA frame scrubbed and released");
     if !virtio_iommu_evidence.is_retired()
         || !virtio_network_iommu_profile.is_inactive()
-        || !arch::x86_64::pci::network_function_is_disabled(virtio_network)
-        || !arch::x86_64::pci::verify_network_dma_layout()
-        || !arch::x86_64::pci::verify_network_dma_layout_rejections()
+        || !arch::current::pci::network_function_is_disabled(virtio_network)
+        || !arch::current::pci::verify_network_dma_layout()
+        || !arch::current::pci::verify_network_dma_layout_rejections()
     {
         kernel_fail("\r\nginux: virtio-net DMA construction precondition failed\r\n");
     }
@@ -1467,7 +1592,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     {
         kernel_fail("\r\nginux: virtio-net DMA or guard frame ownership invalid\r\n");
     }
-    let Some(virtio_network_translation) = arch::x86_64::iommu::build_inactive_translation(
+    let Some(virtio_network_translation) = arch::current::iommu::build_inactive_translation(
         iommu_capabilities,
         virtio_network.bus,
         virtio_network.device,
@@ -1484,8 +1609,8 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     if !virtio_network_translation.is_exact(virtio_network_dma_frame)
         || !virtio_network_evidence.is_fresh_after(virtio_iommu_evidence)
         || !virtio_network_iommu_profile.is_inactive()
-        || !arch::x86_64::pci::network_function_is_disabled(virtio_network)
-        || !arch::x86_64::iommu::verify_inactive_translation_rejections(
+        || !arch::current::pci::network_function_is_disabled(virtio_network)
+        || !arch::current::iommu::verify_inactive_translation_rejections(
             iommu_capabilities,
             virtio_network_dma_frame,
         )
@@ -1506,8 +1631,8 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     let Some(virtio_network_guard_virtual) = virtio_network_guard_frame.direct_map_address() else {
         kernel_fail("\r\nginux: virtio-net guard page is outside direct map\r\n");
     };
-    let arch::x86_64::iommu::TranslationActivation::Active(virtio_network_active) =
-        arch::x86_64::iommu::activate_translation(
+    let arch::current::iommu::TranslationActivation::Active(virtio_network_active) =
+        arch::current::iommu::activate_translation(
             platform.first_iommu_register_base,
             iommu_mmio,
             iommu_capabilities,
@@ -1519,7 +1644,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     };
     let network_queues_activated = virtio_network_active.is_active()
         && unsafe {
-            arch::x86_64::pci::activate_network_queues_without_io(
+            arch::current::pci::activate_network_queues_without_io(
                 virtio_network,
                 virtio_network_common_mmio,
                 virtio_network_dma_frame.address(),
@@ -1532,7 +1657,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     // the function before the IOMMU translation is retired below.
     let network_transmit = network_queues_activated
         .then(|| unsafe {
-            arch::x86_64::pci::transmit_network_probe(
+            arch::current::pci::transmit_network_probe(
                 virtio_network,
                 virtio_network_common_mmio,
                 virtio_network_notify_mmio,
@@ -1553,7 +1678,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         let network_dma_fault = network_transmit
             .is_some()
             .then(|| unsafe {
-                arch::x86_64::pci::attempt_unmapped_network_receive(
+                arch::current::pci::attempt_unmapped_network_receive(
                     virtio_network,
                     virtio_network_common_mmio,
                     virtio_network_notify_mmio,
@@ -1589,7 +1714,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         network_dma_fault
             .is_some()
             .then(|| unsafe {
-                arch::x86_64::pci::receive_network_arp_reply(
+                arch::current::pci::receive_network_arp_reply(
                     virtio_network,
                     virtio_network_common_mmio,
                     virtio_network_notify_mmio,
@@ -1605,7 +1730,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         // leaves the NIC in the same verified reset state without provoking a
         // VT-d fault merely to prove rejection.
         unsafe {
-            arch::x86_64::pci::receive_network_arp_reply(
+            arch::current::pci::receive_network_arp_reply(
                 virtio_network,
                 virtio_network_common_mmio,
                 virtio_network_notify_mmio,
@@ -1627,7 +1752,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         kernel_fail("\r\nginux: confined virtio-net receive failed\r\n");
     }
     if !network_translation_retired
-        || !arch::x86_64::pci::network_function_is_disabled(virtio_network)
+        || !arch::current::pci::network_function_is_disabled(virtio_network)
     {
         kernel_fail("\r\nginux: virtio-net translation retirement failed\r\n");
     }
@@ -1935,13 +2060,13 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         if !scheduler::initialize_control_runtime(control_plane) {
             kernel_fail("ginux: control scheduler initialization failed\r\n");
         }
-        if !arch::x86_64::cpu::initialize_user_call_gate() {
+        if !arch::current::cpu::initialize_user_call_gate() {
             kernel_fail("ginux: userspace call-gate initialization failed\r\n");
         }
         if !packet::install() {
             kernel_fail("ginux: packet runtime initialization failed\r\n");
         }
-        if !arch::x86_64::cpu::publish_linux_abi_test_results() {
+        if !arch::current::cpu::publish_linux_abi_test_results() {
             kernel_fail("ginux: Linux ABI status publication failed\r\n");
         }
         if !address_space::verify_native_graphics_devices(&graphics_image) {
@@ -1967,7 +2092,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         kernel_fail("ginux: blocking Linux socket poll budget invalid\r\n");
     }
     serial_write("ginux: blocking Linux socket polls bounded independently of guest timeout\r\n");
-    if !arch::x86_64::cpu::verify_synchronous_poll_budget() {
+    if !arch::current::cpu::verify_synchronous_poll_budget() {
         kernel_fail("ginux: synchronous Linux poll budget invalid\r\n");
     }
     serial_write("ginux: synchronous Linux poll waits bounded independently of timeout\r\n");
@@ -2001,7 +2126,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
             kernel_fail("ginux: domain-owned Linux runtime page metadata invalid\r\n");
         }
         serial_write("ginux: domain-owned Linux runtime page metadata validated\r\n");
-        if !arch::x86_64::cpu::verify_cross_cpu_linux_runtime_mechanisms() {
+        if !arch::current::cpu::verify_cross_cpu_linux_runtime_mechanisms() {
             kernel_fail("ginux: cross-CPU Linux runtime mechanisms invalid\r\n");
         }
         serial_write("ginux: cross-CPU Linux signals, futexes, pipes, and sockets validated\r\n");
@@ -2260,7 +2385,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         }
         serial_write("ginux: bounded Linux static TLS layout plan validated\r\n");
         serial_write("ginux: reusable Linux TLS page materialization validated\r\n");
-        if !arch::x86_64::cpu::verify_linux_tls_context_contract() {
+        if !arch::current::cpu::verify_linux_tls_context_contract() {
             kernel_fail("ginux: bounded Linux TLS execution context invalid\r\n");
         }
         serial_write("ginux: bounded Linux TLS execution context validated\r\n");
@@ -2512,7 +2637,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         serial_write("ginux: Linux PROT_NONE activation validated\r\n");
         serial_write("ginux: Linux mmap frames allocated on demand\r\n");
         serial_write("ginux: Linux mmap frame leases reclaimed\r\n");
-        if !arch::x86_64::cpu::verify_linux_mmap_process_restore() {
+        if !arch::current::cpu::verify_linux_mmap_process_restore() {
             kernel_fail("ginux: Linux process mmap state restoration failed\r\n");
         }
         serial_write("ginux: Linux parent mmap state restored after child execution\r\n");
@@ -2616,7 +2741,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         serial_write("ginux: Linux single-task CPU time validated\r\n");
         serial_write("ginux: Linux bounded resource usage validated\r\n");
         serial_write("ginux: Linux disabled interval timers validated\r\n");
-        if !arch::x86_64::cpu::publish_linux_abi_test_results() {
+        if !arch::current::cpu::publish_linux_abi_test_results() {
             kernel_fail("\r\nginux: Linux ABI test results published twice\r\n");
         }
         if !ipc::verify_channel_invariants() {
@@ -2712,35 +2837,35 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                     instruction: expected_fault_instruction,
                 },
             )
-            || !arch::x86_64::paging::static_page_tables_are_read_only()
-            || !arch::x86_64::paging::mmio_mapping_is_valid(virtio_mmio)
-            || !arch::x86_64::pci::bus_master_is_disabled(virtio_block)
-            || !arch::x86_64::pci::device_is_reset(virtio_block, virtio_mmio)
-            || !arch::x86_64::paging::identity_map_obeys_wx(boot_info, &image)
-            || !arch::x86_64::paging::identity_range_is_read_only_data(
+            || !arch::current::paging::static_page_tables_are_read_only()
+            || !arch::current::paging::mmio_mapping_is_valid(virtio_mmio)
+            || !arch::current::pci::bus_master_is_disabled(virtio_block)
+            || !arch::current::pci::device_is_reset(virtio_block, virtio_mmio)
+            || !arch::current::paging::identity_map_obeys_wx(boot_info, &image)
+            || !arch::current::paging::identity_range_is_read_only_data(
                 boot_info.manifest as usize,
                 boot_info.manifest_size,
             )
-            || !arch::x86_64::paging::identity_range_is_read_only_data(
+            || !arch::current::paging::identity_range_is_read_only_data(
                 boot_info.control_plane_bundle as usize,
                 boot_info.control_plane_bundle_size,
             )
-            || !arch::x86_64::paging::identity_range_is_read_only_data(
+            || !arch::current::paging::identity_range_is_read_only_data(
                 boot_info.controller_runtime as usize,
                 boot_info.controller_runtime_size,
             )
-            || !arch::x86_64::paging::identity_range_is_read_only_data(
+            || !arch::current::paging::identity_range_is_read_only_data(
                 boot_info.root_image as usize,
                 boot_info.root_image_size,
             )
-            || !arch::x86_64::cpu::execute_disable_enabled()
-            || !arch::x86_64::cpu::supervisor_execution_prevention_enabled()
-            || !arch::x86_64::cpu::supervisor_access_prevention_enabled()
-            || !arch::x86_64::cpu::user_interrupt_surface_is_minimal()
-            || !arch::x86_64::cpu::user_mode_instruction_prevention_enabled()
-            || !arch::x86_64::cpu::service_restart_stack_was_scrubbed()
-            || !arch::x86_64::cpu::service_address_space_frames_were_transferred()
-            || !arch::x86_64::paging::verify_user_context_layout_invariants()
+            || !arch::current::cpu::execute_disable_enabled()
+            || !arch::current::cpu::supervisor_execution_prevention_enabled()
+            || !arch::current::cpu::supervisor_access_prevention_enabled()
+            || !arch::current::cpu::user_interrupt_surface_is_minimal()
+            || !arch::current::cpu::user_mode_instruction_prevention_enabled()
+            || !arch::current::cpu::service_restart_stack_was_scrubbed()
+            || !arch::current::cpu::service_address_space_frames_were_transferred()
+            || !arch::current::paging::verify_user_context_layout_invariants()
             || !domain::call_budget_proof_complete()
             || !domain::thread_budget_proof_complete()
             || !domain::operation_accounting_proof_complete()
@@ -2848,7 +2973,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
             kernel_fail("\r\nginux: ring-3 auxiliary fault invariant failed\r\n");
         }
         serial_write("\r\nginux: stop-only auxiliary fault executed and contained");
-        if !unsafe { arch::x86_64::timer::verify_device_wait_timeout_interrupt() } {
+        if !unsafe { arch::current::timer::verify_device_wait_timeout_interrupt() } {
             kernel_fail("\r\nginux: device-wait timeout interrupt invariant failed\r\n");
         }
         serial_write("\r\nginux: APIC device-wait timeout delivered");
@@ -2867,8 +2992,8 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         if !address_space::verify_ring3_read_only_device_grant(virtio_status_physical, 0) {
             kernel_fail("\r\nginux: ring-3 block-device grant invariant failed\r\n");
         }
-        if !arch::x86_64::pci::bus_master_is_disabled(virtio_block)
-            || !arch::x86_64::pci::device_is_reset(virtio_block, virtio_mmio)
+        if !arch::current::pci::bus_master_is_disabled(virtio_block)
+            || !arch::current::pci::device_is_reset(virtio_block, virtio_mmio)
         {
             kernel_fail("\r\nginux: block-device observer changed device state\r\n");
         }
@@ -2882,7 +3007,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 &local_apic,
                 None,
             );
-            let mut native_volume_quiesced = arch::x86_64::pci::quiesce(virtio_block, virtio_mmio);
+            let mut native_volume_quiesced = arch::current::pci::quiesce(virtio_block, virtio_mmio);
             if native_volume_run.is_none() && native_volume_quiesced {
                 serial_write("\r\nginux: initial native volume driver fault contained; retrying");
                 native_volume_run = address_space::verify_native_volume_service(
@@ -2891,7 +3016,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                     &local_apic,
                     None,
                 );
-                native_volume_quiesced = arch::x86_64::pci::quiesce(virtio_block, virtio_mmio);
+                native_volume_quiesced = arch::current::pci::quiesce(virtio_block, virtio_mmio);
                 if native_volume_run.is_some() && native_volume_quiesced {
                     serial_write("\r\nginux: native volume driver recovered in fresh domain");
                 }
@@ -2955,7 +3080,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 &local_apic,
                 Some(native_volume_run.service_identity),
             );
-            let replacement_volume_quiesced = arch::x86_64::pci::quiesce(virtio_block, virtio_mmio);
+            let replacement_volume_quiesced = arch::current::pci::quiesce(virtio_block, virtio_mmio);
             let replacement_volume_valid =
                 replacement_volume_run.as_ref().is_some_and(|replacement| {
                     replacement.domain != native_volume_run.domain
@@ -3020,7 +3145,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                     native_volume_run.service_identity,
                 );
             let incompatible_volume_quiesced =
-                arch::x86_64::pci::quiesce(virtio_block, virtio_mmio);
+                arch::current::pci::quiesce(virtio_block, virtio_mmio);
             let incompatible_volume_valid =
                 incompatible_volume_run
                     .as_ref()
@@ -3053,7 +3178,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 Some(native_volume_run.service_identity),
             );
             let recovered_after_incompatible_quiesced =
-                arch::x86_64::pci::quiesce(virtio_block, virtio_mmio);
+                arch::current::pci::quiesce(virtio_block, virtio_mmio);
             let recovered_after_incompatible_valid = recovered_after_incompatible
                 .as_ref()
                 .is_some_and(|recovered| {
@@ -3101,7 +3226,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                     native_volume_run.service_identity,
                 );
             let incompatible_descriptor_quiesced =
-                arch::x86_64::pci::quiesce(virtio_block, virtio_mmio);
+                arch::current::pci::quiesce(virtio_block, virtio_mmio);
             let incompatible_descriptor_valid =
                 incompatible_descriptor_run
                     .as_ref()
@@ -3137,7 +3262,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 Some(native_volume_run.service_identity),
             );
             let recovered_after_descriptor_quiesced =
-                arch::x86_64::pci::quiesce(virtio_block, virtio_mmio);
+                arch::current::pci::quiesce(virtio_block, virtio_mmio);
             let recovered_after_descriptor_valid =
                 recovered_after_descriptor
                     .as_ref()
@@ -3188,7 +3313,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 &local_apic,
                 native_volume_run.service_identity,
             );
-            let faulted_volume_quiesced = arch::x86_64::pci::quiesce(virtio_block, virtio_mmio);
+            let faulted_volume_quiesced = arch::current::pci::quiesce(virtio_block, virtio_mmio);
             let faulted_volume_valid = faulted_volume_run.as_ref().is_some_and(|faulted| {
                 faulted.domain != native_volume_run.domain
                     && faulted.domain != replacement_volume_run.domain
@@ -3220,7 +3345,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 Some(native_volume_run.service_identity),
             );
             let recovered_after_fault_quiesced =
-                arch::x86_64::pci::quiesce(virtio_block, virtio_mmio);
+                arch::current::pci::quiesce(virtio_block, virtio_mmio);
             let recovered_after_fault_valid =
                 recovered_after_fault.as_ref().is_some_and(|recovered| {
                     recovered.domain != native_volume_run.domain
@@ -3285,7 +3410,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 &local_apic,
                 native_volume_run.service_identity,
             );
-            let cancelled_volume_quiesced = arch::x86_64::pci::quiesce(virtio_block, virtio_mmio);
+            let cancelled_volume_quiesced = arch::current::pci::quiesce(virtio_block, virtio_mmio);
             let cancelled_volume_valid = cancelled_volume_run.as_ref().is_some_and(|cancelled| {
                 cancelled.domain != native_volume_run.domain
                     && cancelled.domain != replacement_volume_run.domain
@@ -3314,7 +3439,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 Some(native_volume_run.service_identity),
             );
             let recovered_after_cancellation_quiesced =
-                arch::x86_64::pci::quiesce(virtio_block, virtio_mmio);
+                arch::current::pci::quiesce(virtio_block, virtio_mmio);
             let recovered_after_cancellation_valid = recovered_after_cancellation
                 .as_ref()
                 .is_some_and(|recovered| {
@@ -4018,7 +4143,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         if !scheduler::verify_scheduler_invariants() {
             kernel_fail("\r\nginux: scheduler lifecycle invariant failed\r\n");
         }
-        if !arch::x86_64::cpu::verify_user_fs_base_installation() {
+        if !arch::current::cpu::verify_user_fs_base_installation() {
             kernel_fail("\r\nginux: per-thread FS base installation failed\r\n");
         }
         serial_write("\r\nginux: scheduler context lifecycle verified");
@@ -4032,7 +4157,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         kernel_fail("\r\nginux: bootstrap SHA-256 self-test failed\r\n");
     }
     serial_write("\r\nginux: bootstrap SHA-256 known answers verified");
-    if !arch::x86_64::cpu::enable_container_management() {
+    if !arch::current::cpu::enable_container_management() {
         kernel_fail("\r\nginux: domain management activation failed\r\n");
     }
     if !network::initialize_runtime() {
@@ -4044,12 +4169,12 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     serial_write("\r\nginux: kernel network monotonic clock verified\r\n");
     if let Some(record) = persisted_local_record {
         let (domain_bytes, network_bytes) = persisted_local_configuration
-            .split_at(arch::x86_64::cpu::PERSISTENT_DOMAIN_CONFIG_SIZE);
+            .split_at(arch::current::cpu::PERSISTENT_DOMAIN_CONFIG_SIZE);
         let domain_configuration = domain_bytes.try_into().ok();
         let network_configuration = network_bytes.try_into().ok();
         if record.length != PERSISTENT_LOCAL_CONFIG_SIZE
             || domain_configuration.is_none_or(|configuration| {
-                !arch::x86_64::cpu::import_persistent_domain_configuration(configuration)
+                !arch::current::cpu::import_persistent_domain_configuration(configuration)
             })
             || network_configuration.is_none_or(|configuration| {
                 !network::import_persistent_configuration(configuration)
@@ -4105,10 +4230,10 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         framebuffer_console::shutdown();
         let controller_completed = address_space::run_installed_interactive_controller();
         HOST_CONTROL.background_domain_output.store(
-            arch::x86_64::cpu::detached_container_lifecycle_pending(),
+            arch::current::cpu::detached_container_lifecycle_pending(),
             Ordering::Release,
         );
-        let shutdown_requested = arch::x86_64::cpu::take_container_host_shutdown_request();
+        let shutdown_requested = arch::current::cpu::take_container_host_shutdown_request();
         if shutdown_requested && controller_completed && !cfg!(feature = "verification-boot") {
             match persist_domain_configuration(virtio_block, virtio_mmio, virtio_iommu_profile) {
                 Some(record) => {
@@ -4143,7 +4268,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
             kernel_fail("ginux: controller recovery budget exhausted\r\n");
         }
         controller_recovery_attempts = 0;
-        if arch::x86_64::cpu::take_network_dhcp_request() {
+        if arch::current::cpu::take_network_dhcp_request() {
             let success = address_space::configure_native_network_dhcp(
                 &network_image,
                 virtio_network,
@@ -4153,10 +4278,10 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 virtio_network_msix_mmio,
                 &local_apic,
             );
-            arch::x86_64::cpu::complete_network_dhcp(success);
+            arch::current::cpu::complete_network_dhcp(success);
             continue 'managed;
         }
-        if let Some(target) = arch::x86_64::cpu::take_network_ping_request() {
+        if let Some(target) = arch::current::cpu::take_network_ping_request() {
             let success = target != 0
                 && address_space::verify_native_network_ping_gateway(
                     &network_image,
@@ -4167,21 +4292,21 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                     virtio_network_msix_mmio,
                     &local_apic,
                 );
-            arch::x86_64::cpu::complete_network_ping(success);
+            arch::current::cpu::complete_network_ping(success);
             continue 'managed;
         }
-        if arch::x86_64::cpu::take_container_pull_request() {
-            let pull_started = arch::x86_64::timer::timestamp_counter();
+        if arch::current::cpu::take_container_pull_request() {
+            let pull_started = arch::current::timer::timestamp_counter();
             HOST_CONTROL
                 .oci_pull_started
                 .store(pull_started, Ordering::Release);
             if !image_store::begin_layer_pull() {
                 serial_write("ginux: OCI image staging reset failed\r\n");
-                arch::x86_64::cpu::complete_container_pull(false);
+                arch::current::cpu::complete_container_pull(false);
                 continue 'managed;
             }
             let mut image = [0_u8; control_abi::DOMAIN_MAX_IMAGE_SIZE];
-            let image_size = arch::x86_64::cpu::configured_container_image(&mut image).unwrap_or(0);
+            let image_size = arch::current::cpu::configured_container_image(&mut image).unwrap_or(0);
             let mut downloaded = false;
             let mut cache_hit = false;
             let mut cache_repair = false;
@@ -4191,13 +4316,13 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 serial_write("\r\n");
                 let catalog_contains_image = persisted_oci_catalog_valid
                     && oci_catalog_contains(persisted_oci_catalog, &image[..image_size]);
-                let configured_slot = arch::x86_64::cpu::configured_container_slot();
+                let configured_slot = arch::current::cpu::configured_container_slot();
                 let shared_rootfs = configured_slot.and_then(|target| {
                     (0..control_abi::DOMAIN_LIMIT)
                         .find(|source| {
                             *source != target
                                 && published_rootfs::is_installed(*source)
-                                && arch::x86_64::cpu::container_image_matches(
+                                && arch::current::cpu::container_image_matches(
                                     *source,
                                     &image[..image_size],
                                 )
@@ -4270,7 +4395,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                     }
                 }
             }
-            let transfer_finished = arch::x86_64::timer::timestamp_counter();
+            let transfer_finished = arch::current::timer::timestamp_counter();
             serial_write_elapsed_at(
                 if cache_hit {
                     "ginux: timing OCI cache restore: "
@@ -4303,25 +4428,25 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 }
             }
             if downloaded {
-                arch::x86_64::cpu::request_container_install();
+                arch::current::cpu::request_container_install();
             } else {
                 let _ = image_store::discard_published_layers();
-                arch::x86_64::cpu::complete_container_pull(false);
+                arch::current::cpu::complete_container_pull(false);
                 serial_write("ginux: OCI image pull failed; partial objects discarded\r\n");
             }
-            if !downloaded || !arch::x86_64::cpu::configured_container_console_attached() {
+            if !downloaded || !arch::current::cpu::configured_container_console_attached() {
                 continue 'managed;
             }
         }
-        if arch::x86_64::cpu::take_container_install_request() {
+        if arch::current::cpu::take_container_install_request() {
             let mut image = [0_u8; control_abi::DOMAIN_MAX_IMAGE_SIZE];
-            let image_size = arch::x86_64::cpu::configured_container_image(&mut image).unwrap_or(0);
-            let slot = arch::x86_64::cpu::configured_container_slot();
+            let image_size = arch::current::cpu::configured_container_image(&mut image).unwrap_or(0);
+            let slot = arch::current::cpu::configured_container_slot();
             let cached_rootfs = slot.is_some_and(published_rootfs::is_installed);
             if !cached_rootfs {
                 serial_write("ginux: OCI unpacking image filesystem\r\n");
             }
-            let unpack_started = arch::x86_64::timer::timestamp_counter();
+            let unpack_started = arch::current::timer::timestamp_counter();
             let success = slot.is_some_and(|slot| {
                 image_size != 0
                     && (cached_rootfs
@@ -4356,17 +4481,17 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
             if !success {
                 let _ = image_store::discard_published_layers();
             }
-            arch::x86_64::cpu::complete_container_pull(success);
+            arch::current::cpu::complete_container_pull(success);
             serial_write(if success {
                 "ginux: OCI image ready\r\n"
             } else {
                 "ginux: OCI image unpack failed; partial objects discarded\r\n"
             });
-            if !success || !arch::x86_64::cpu::configured_container_console_attached() {
+            if !success || !arch::current::cpu::configured_container_console_attached() {
                 continue 'managed;
             }
         }
-        let runtime_suspended = arch::x86_64::cpu::configured_container_slot()
+        let runtime_suspended = arch::current::cpu::configured_container_slot()
             .is_some_and(address_space::linux_runtime_is_suspended);
         if controller_completed && !runtime_suspended && !cfg!(feature = "verification-boot") {
             match persist_domain_configuration(virtio_block, virtio_mmio, virtio_iommu_profile) {
@@ -4380,25 +4505,25 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 ),
             }
         }
-        if !arch::x86_64::cpu::take_container_restart_request() {
+        if !arch::current::cpu::take_container_restart_request() {
             kernel_fail("ginux: controller exited without a lifecycle request\r\n");
         }
-        let domain_started = arch::x86_64::timer::timestamp_counter();
-        arch::x86_64::cpu::mark_configured_container_booting();
+        let domain_started = arch::current::timer::timestamp_counter();
+        arch::current::cpu::mark_configured_container_booting();
         loop {
-            let resuming = arch::x86_64::cpu::configured_container_slot()
+            let resuming = arch::current::cpu::configured_container_slot()
                 .is_some_and(address_space::linux_runtime_is_suspended);
             if !resuming {
                 serial_write("ginux: starting configured runtime domain\r\n");
             }
-            if arch::x86_64::cpu::configured_domain_uses_published_rootfs() {
+            if arch::current::cpu::configured_domain_uses_published_rootfs() {
                 let mut init = [0_u8; control_abi::DOMAIN_MAX_INIT_SIZE];
-                let Some(init_size) = arch::x86_64::cpu::configured_container_init(&mut init)
+                let Some(init_size) = arch::current::cpu::configured_container_init(&mut init)
                 else {
                     serial_write(
                         "ginux: configured Linux init unavailable; domain marked failed\r\n",
                     );
-                    arch::x86_64::cpu::fail_configured_container();
+                    arch::current::cpu::fail_configured_container();
                     break;
                 };
                 if !resuming {
@@ -4408,21 +4533,21 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                         domain_started,
                     );
                 }
-                arch::x86_64::cpu::begin_configured_container();
+                arch::current::cpu::begin_configured_container();
                 match address_space::run_linux_init(&init[..init_size]) {
                     address_space::LinuxProcessOutcome::Suspended => {
-                        arch::x86_64::cpu::suspend_configured_container();
+                        arch::current::cpu::suspend_configured_container();
                         break;
                     }
                     address_space::LinuxProcessOutcome::Failed => {
                         serial_write(
                             "ginux: Linux init execution failed; domain marked failed\r\n",
                         );
-                        arch::x86_64::cpu::fail_configured_container();
+                        arch::current::cpu::fail_configured_container();
                         break;
                     }
                     address_space::LinuxProcessOutcome::Exited(status) => {
-                        arch::x86_64::cpu::stop_configured_container();
+                        arch::current::cpu::stop_configured_container();
                         if status == 0 {
                             serial_write("ginux: Linux init exited cleanly\r\n");
                         } else {
@@ -4433,16 +4558,16 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                     }
                 }
             } else {
-                arch::x86_64::cpu::begin_configured_container();
+                arch::current::cpu::begin_configured_container();
                 if !linux_elf::verify_published_system_init_plan() {
                     kernel_fail("ginux: minimal system init execution failed\r\n");
                 }
-                arch::x86_64::cpu::stop_configured_container();
+                arch::current::cpu::stop_configured_container();
             }
-            if arch::x86_64::cpu::take_container_host_shutdown_request() {
+            if arch::current::cpu::take_container_host_shutdown_request() {
                 break 'managed;
             }
-            if arch::x86_64::cpu::take_container_restart_request() {
+            if arch::current::cpu::take_container_restart_request() {
                 serial_write("ginux: restarting configured runtime domain\r\n");
                 continue;
             }
@@ -4452,7 +4577,7 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     serial_write("\r\nginux: controller requested clean shutdown");
     serial_write("\r\nGINUX_KERNEL_OK\r\n");
 
-    let reset = if arch::x86_64::cpu::take_container_host_reboot_request() {
+    let reset = if arch::current::cpu::take_container_host_reboot_request() {
         EFI_RESET_COLD
     } else {
         EFI_RESET_SHUTDOWN
@@ -4466,7 +4591,7 @@ fn validate_acpi_rsdp(rsdp: *const u8) -> Option<usize> {
     const RSDP_V2_SIZE: usize = 36;
     const RSDP_SIGNATURE: &[u8; 8] = b"RSD PTR ";
 
-    if rsdp.is_null() || rsdp as usize >= arch::x86_64::paging::INITIAL_IDENTITY_LIMIT {
+    if rsdp.is_null() || rsdp as usize >= arch::current::paging::INITIAL_IDENTITY_LIMIT {
         return None;
     }
     // SAFETY: The UEFI configuration table supplied this physical pointer. We
@@ -4492,7 +4617,7 @@ fn validate_acpi_rsdp(rsdp: *const u8) -> Option<usize> {
             RSDP_V1_SIZE
         };
         let end = (rsdp as usize).checked_add(length.checked_sub(1)?)?;
-        if end >= arch::x86_64::paging::INITIAL_IDENTITY_LIMIT || checksum(rsdp, length) != 0 {
+        if end >= arch::current::paging::INITIAL_IDENTITY_LIMIT || checksum(rsdp, length) != 0 {
             return None;
         }
         Some(end)
@@ -4510,7 +4635,7 @@ unsafe fn checksum(bytes: *const u8, length: usize) -> u8 {
 fn verify_initial_frame_allocation(boot_info: &BootInfo) -> bool {
     if !memory::initialize(
         boot_info,
-        arch::x86_64::paging::INITIAL_IDENTITY_LIMIT as u64,
+        arch::current::paging::INITIAL_IDENTITY_LIMIT as u64,
     ) {
         return false;
     }
@@ -4563,7 +4688,7 @@ fn verify_initial_frame_allocation(boot_info: &BootInfo) -> bool {
             && memory::release_frames(memory::FrameOwner::KERNEL, reused)
             && !memory::initialize(
                 boot_info,
-                arch::x86_64::paging::INITIAL_IDENTITY_LIMIT as u64,
+                arch::current::paging::INITIAL_IDENTITY_LIMIT as u64,
             )
     }
 }
@@ -4734,7 +4859,7 @@ fn kernel_stack_bounds(address: usize) -> Option<(usize, usize)> {
         return Some((boot_low, boot_high));
     }
 
-    let pages = arch::x86_64::cpu::stack_guard_pages();
+    let pages = arch::current::cpu::stack_guard_pages();
     for bounds in pages.as_chunks::<2>().0 {
         // `stack_guard_pages` reports the lower guard page and the top of each
         // stack; the usable region begins after that guard page.
@@ -4802,7 +4927,7 @@ fn kernel_debugger() -> ! {
             append_decimal(
                 &mut buffer,
                 &mut used,
-                arch::x86_64::timer::timestamp_counter(),
+                arch::current::timer::timestamp_counter(),
             );
             append_bytes(&mut buffer, &mut used, b" RIP=");
             append_hex(&mut buffer, &mut used, rip);
@@ -4828,7 +4953,7 @@ fn kernel_debugger() -> ! {
             match address {
                 Some(address)
                     if address.checked_add(count).is_some_and(|end| {
-                        end <= arch::x86_64::paging::INITIAL_IDENTITY_LIMIT as u64
+                        end <= arch::current::paging::INITIAL_IDENTITY_LIMIT as u64
                     }) =>
                 {
                     let mut buffer = [0_u8; 256];
@@ -4968,6 +5093,7 @@ fn kernel_fail(message: &str) -> ! {
     kernel_debugger();
 }
 
+#[cfg(target_arch = "x86_64")]
 fn serial_init() {
     // SAFETY: COM1 is part of the pinned QEMU machine profile.
     unsafe {
@@ -4979,6 +5105,11 @@ fn serial_init() {
         outb(COM1 + 2, 0xc7);
         outb(COM1 + 4, 0x0b);
     }
+}
+
+#[cfg(target_arch = "aarch64")]
+fn serial_init() {
+    // PL011 UART on QEMU virt - firmware usually initializes it; keep stub minimal.
 }
 
 fn serial_write(message: &str) {
@@ -4995,7 +5126,7 @@ pub(crate) fn serial_write_bytes(bytes: &[u8]) {
     if HOST_CONTROL
         .background_domain_output
         .load(Ordering::Acquire)
-        && arch::x86_64::cpu::buffer_configured_container_console(bytes)
+        && arch::current::cpu::buffer_configured_container_console(bytes)
     {
         return;
     }
@@ -5007,6 +5138,7 @@ pub(crate) fn serial_write_early(bytes: &[u8]) {
     serial_write_raw(bytes);
 }
 
+#[cfg(target_arch = "x86_64")]
 fn serial_write_raw(bytes: &[u8]) {
     for byte in bytes.iter().copied() {
         while unsafe { inb(COM1 + 5) } & 0x20 == 0 {
@@ -5018,6 +5150,16 @@ fn serial_write_raw(bytes: &[u8]) {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+fn serial_write_raw(bytes: &[u8]) {
+    for byte in bytes.iter().copied() {
+        unsafe {
+            core::ptr::write_volatile(PL011_BASE as *mut u32, byte as u32);
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
 pub(crate) fn serial_read_byte_blocking() -> u8 {
     loop {
         if (unsafe { inb(COM1 + 5) } & 0x01) != 0 {
@@ -5030,8 +5172,30 @@ pub(crate) fn serial_read_byte_blocking() -> u8 {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn serial_read_byte_blocking() -> u8 {
+    loop {
+        let fr = unsafe { core::ptr::read_volatile((PL011_BASE + 0x18) as *const u32) };
+        if (fr & (1 << 4)) == 0 {
+            let dr = unsafe { core::ptr::read_volatile(PL011_BASE as *const u32) };
+            return dr as u8;
+        }
+        if let Some(byte) = controller_devices::read_hardware_input() {
+            return byte;
+        }
+        core::hint::spin_loop();
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
 pub(crate) fn serial_input_ready() -> bool {
     (unsafe { inb(COM1 + 5) } & 0x01) != 0 || controller_devices::hardware_input_ready()
+}
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn serial_input_ready() -> bool {
+    let fr = unsafe { core::ptr::read_volatile((PL011_BASE + 0x18) as *const u32) };
+    (fr & (1 << 4)) == 0 || controller_devices::hardware_input_ready()
 }
 
 fn serial_write_usize(value: usize) {
@@ -5039,21 +5203,21 @@ fn serial_write_usize(value: usize) {
 }
 
 fn serial_write_elapsed(label: &str, started: u64) {
-    serial_write_elapsed_at(label, started, arch::x86_64::timer::timestamp_counter());
+    serial_write_elapsed_at(label, started, arch::current::timer::timestamp_counter());
 }
 
 #[inline(never)]
 fn persist_domain_configuration(
-    device: arch::x86_64::pci::VirtioBlockDevice,
-    mapping: arch::x86_64::paging::MmioMapping,
-    iommu_profile: arch::x86_64::iommu::DeviceTranslationProfile,
+    device: arch::current::pci::VirtioBlockDevice,
+    mapping: arch::current::paging::MmioMapping,
+    iommu_profile: arch::current::iommu::DeviceTranslationProfile,
 ) -> Option<volume::LocalConfigRecord> {
     let mut configuration = [0_u8; PERSISTENT_LOCAL_CONFIG_SIZE];
     let (domain_bytes, network_bytes) =
-        configuration.split_at_mut(arch::x86_64::cpu::PERSISTENT_DOMAIN_CONFIG_SIZE);
+        configuration.split_at_mut(arch::current::cpu::PERSISTENT_DOMAIN_CONFIG_SIZE);
     let domain_configuration = domain_bytes.try_into().ok()?;
     let network_configuration = network_bytes.try_into().ok()?;
-    if !arch::x86_64::cpu::export_persistent_domain_configuration(domain_configuration) {
+    if !arch::current::cpu::export_persistent_domain_configuration(domain_configuration) {
         return None;
     }
     network::export_persistent_configuration(network_configuration);
@@ -5064,10 +5228,10 @@ fn persist_domain_configuration(
 
 #[inline(never)]
 fn with_runtime_volume<T>(
-    device: arch::x86_64::pci::VirtioBlockDevice,
-    mapping: arch::x86_64::paging::MmioMapping,
-    iommu_profile: arch::x86_64::iommu::DeviceTranslationProfile,
-    operation: impl FnOnce(&mut arch::x86_64::pci::VirtioBlockBackend) -> Option<T>,
+    device: arch::current::pci::VirtioBlockDevice,
+    mapping: arch::current::paging::MmioMapping,
+    iommu_profile: arch::current::iommu::DeviceTranslationProfile,
+    operation: impl FnOnce(&mut arch::current::pci::VirtioBlockBackend) -> Option<T>,
 ) -> Option<T> {
     let [dma_frame] = memory::allocate_frames::<1>(memory::FrameOwner::KERNEL)?;
     let Some(dma_virtual) = dma_frame.direct_map_address() else {
@@ -5079,7 +5243,7 @@ fn with_runtime_volume<T>(
         return None;
     };
     let Some(mut backend) = (unsafe {
-        arch::x86_64::pci::VirtioBlockBackend::start(
+        arch::current::pci::VirtioBlockBackend::start(
             device,
             mapping,
             dma_frame.address(),
@@ -5143,9 +5307,9 @@ enum OciCacheRestore {
 
 #[inline(never)]
 fn restore_cached_oci_layers(
-    device: arch::x86_64::pci::VirtioBlockDevice,
-    mapping: arch::x86_64::paging::MmioMapping,
-    iommu_profile: arch::x86_64::iommu::DeviceTranslationProfile,
+    device: arch::current::pci::VirtioBlockDevice,
+    mapping: arch::current::paging::MmioMapping,
+    iommu_profile: arch::current::iommu::DeviceTranslationProfile,
     reference: &[u8],
     slot: Option<usize>,
 ) -> OciCacheRestore {
@@ -5282,9 +5446,9 @@ fn restore_cached_oci_layers(
 
 #[inline(never)]
 fn persist_oci_layers(
-    device: arch::x86_64::pci::VirtioBlockDevice,
-    mapping: arch::x86_64::paging::MmioMapping,
-    iommu_profile: arch::x86_64::iommu::DeviceTranslationProfile,
+    device: arch::current::pci::VirtioBlockDevice,
+    mapping: arch::current::paging::MmioMapping,
+    iommu_profile: arch::current::iommu::DeviceTranslationProfile,
     reference: &[u8],
     encoded: &mut [u8; ginux_oci_cache::ENCODED_SIZE],
     reuse_existing_layers: bool,
@@ -5359,9 +5523,9 @@ fn persist_oci_layers(
 
 #[inline(never)]
 fn persist_oci_rootfs(
-    device: arch::x86_64::pci::VirtioBlockDevice,
-    mapping: arch::x86_64::paging::MmioMapping,
-    iommu_profile: arch::x86_64::iommu::DeviceTranslationProfile,
+    device: arch::current::pci::VirtioBlockDevice,
+    mapping: arch::current::paging::MmioMapping,
+    iommu_profile: arch::current::iommu::DeviceTranslationProfile,
     reference: &[u8],
     encoded: &mut [u8; ginux_oci_cache::ENCODED_SIZE],
     slot: usize,
@@ -5453,7 +5617,7 @@ fn oci_catalog_contains(encoded: &[u8; ginux_oci_cache::ENCODED_SIZE], reference
 }
 
 fn serial_write_elapsed_at(label: &str, started: u64, finished: u64) {
-    let Some(frequency) = arch::x86_64::timer::monotonic_frequency() else {
+    let Some(frequency) = arch::current::timer::monotonic_frequency() else {
         return;
     };
     if frequency == 0 || finished < started {
@@ -5493,6 +5657,7 @@ pub(crate) fn serial_write_u64(mut value: u64) {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 unsafe fn outb(port: u16, value: u8) {
     asm!(
         "out dx, al",
@@ -5502,6 +5667,7 @@ unsafe fn outb(port: u16, value: u8) {
     );
 }
 
+#[cfg(target_arch = "x86_64")]
 unsafe fn inb(port: u16) -> u8 {
     let value: u8;
     asm!(

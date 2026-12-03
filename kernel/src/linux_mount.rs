@@ -5,7 +5,7 @@ use core::{
 };
 
 use crate::{
-    arch::x86_64::cpu,
+    arch::current::cpu,
     control_abi, domain,
     initramfs::{self, PublishedRootHandle},
     published_rootfs,

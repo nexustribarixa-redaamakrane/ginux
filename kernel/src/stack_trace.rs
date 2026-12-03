@@ -263,12 +263,13 @@ pub fn walk(
 /// Reads the current instruction, stack, and frame pointers.
 #[inline(always)]
 pub fn read_registers() -> (u64, u64, u64) {
-    let rip: u64;
-    let rsp: u64;
-    let rbp: u64;
+    #[cfg(target_arch = "x86_64")]
     // SAFETY: the reads only inspect live architectural registers and do not
     // touch memory.
     unsafe {
+        let rip: u64;
+        let rsp: u64;
+        let rbp: u64;
         core::arch::asm!(
             "lea {rip}, [rip]",
             "mov {rsp}, rsp",
@@ -278,6 +279,28 @@ pub fn read_registers() -> (u64, u64, u64) {
             rbp = out(reg) rbp,
             options(nomem, nostack, preserves_flags)
         );
+        (rip, rsp, rbp)
     }
-    (rip, rsp, rbp)
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: the reads only inspect live architectural registers and do not
+    // touch memory.
+    unsafe {
+        let pc: u64;
+        let sp: u64;
+        let fp: u64;
+        core::arch::asm!(
+            "adr {pc}, .",
+            "mov {sp}, sp",
+            "mov {fp}, x29",
+            pc = out(reg) pc,
+            sp = out(reg) sp,
+            fp = out(reg) fp,
+            options(nomem, nostack, preserves_flags)
+        );
+        (pc, sp, fp)
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        (0, 0, 0)
+    }
 }

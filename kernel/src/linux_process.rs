@@ -4,7 +4,7 @@ use core::{
     sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering},
 };
 
-use crate::{address_space, arch::x86_64::cpu, control_abi, domain, linux_user, memory, scheduler};
+use crate::{address_space, arch::current::cpu, control_abi, domain, linux_user, memory, scheduler};
 
 pub(crate) const PROCESS_LIMIT: usize = 16;
 pub(crate) const PROCESS_RUNTIME_LIMIT: usize = 7;
@@ -1984,8 +1984,8 @@ pub(crate) fn verify_lifecycle_contract() -> bool {
     {
         return false;
     }
-    let child_exit_status = if crate::arch::x86_64::smp::online_count() > 1 {
-        crate::arch::x86_64::smp::execute_linux_process(
+    let child_exit_status = if crate::arch::current::smp::online_count() > 1 {
+        crate::arch::current::smp::execute_linux_process(
             1,
             first_space.root(),
             child_context.rip,
@@ -2005,7 +2005,7 @@ pub(crate) fn verify_lifecycle_contract() -> bool {
     let Some(child_exit_status) = child_exit_status.map(u16::from) else {
         return false;
     };
-    if crate::arch::x86_64::smp::online_count() > 1 {
+    if crate::arch::current::smp::online_count() > 1 {
         crate::serial_write("ginux: scheduled Linux child executed on application processor\r\n");
     }
     if child_exit_status != 42
@@ -2015,7 +2015,7 @@ pub(crate) fn verify_lifecycle_contract() -> bool {
         crate::serial_write("ginux: lifecycle stage wipe execution failed\r\n");
         return false;
     }
-    if crate::arch::x86_64::smp::online_count() > 1 {
+    if crate::arch::current::smp::online_count() > 1 {
         let (Some(second_page), Some(shared_page)) = (
             frames[16].direct_map_address(),
             frames[11].direct_map_address(),
@@ -2054,7 +2054,7 @@ pub(crate) fn verify_lifecycle_contract() -> bool {
             (shared_page as *mut u32).write(0);
         }
         let concurrent_context = init_context.fork_child();
-        let ticket = crate::arch::x86_64::smp::begin_linux_process(
+        let ticket = crate::arch::current::smp::begin_linux_process(
             1,
             first_space.root(),
             concurrent_context.rip,
@@ -2075,7 +2075,7 @@ pub(crate) fn verify_lifecycle_contract() -> bool {
             core::hint::spin_loop();
         }
         if !remote_entered {
-            let _ = crate::arch::x86_64::smp::finish_linux_process(ticket);
+            let _ = crate::arch::current::smp::finish_linux_process(ticket);
             crate::serial_write("ginux: concurrent Linux process rendezvous failed\r\n");
             return false;
         }
@@ -2086,7 +2086,7 @@ pub(crate) fn verify_lifecycle_contract() -> bool {
             concurrent_context.fs_base,
             concurrent_context.general,
         );
-        let remote_status = crate::arch::x86_64::smp::finish_linux_process(ticket);
+        let remote_status = crate::arch::current::smp::finish_linux_process(ticket);
         if local_status != Some(42)
             || remote_status != Some(42)
             || unsafe { (shared_page as *const u32).read() } != 2
@@ -3705,27 +3705,27 @@ fn release_live_process_address_space(
     space: ProcessAddressSpace,
 ) -> bool {
     const RELEASE_BATCH_SIZE: usize = 64;
-    let page_table_started = crate::arch::x86_64::timer::timestamp_counter();
+    let page_table_started = crate::arch::current::timer::timestamp_counter();
     if !address_space::retire_linux_child_address_space(space.root()) {
         return false;
     }
     if cfg!(feature = "linux-boot-profile") {
-        crate::arch::x86_64::cpu::linux_boot_profile_record_lifecycle_phase(7, page_table_started);
+        crate::arch::current::cpu::linux_boot_profile_record_lifecycle_phase(7, page_table_started);
     }
-    let frame_release_started = crate::arch::x86_64::timer::timestamp_counter();
+    let frame_release_started = crate::arch::current::timer::timestamp_counter();
     let reference_set_ready = build_live_frame_reference_set(table, excluded);
     let mut release_batch = [memory::FrameLease::EMPTY; RELEASE_BATCH_SIZE];
     let mut release_count = 0;
     for mapping in space.mappings() {
         if !mapping.shared {
-            let reference_started = crate::arch::x86_64::timer::timestamp_counter();
+            let reference_started = crate::arch::current::timer::timestamp_counter();
             let referenced = if reference_set_ready {
                 live_frame_reference_set_contains(mapping.frame)
             } else {
                 table.frame_referenced_by_other_process(excluded, mapping.frame)
             };
             if cfg!(feature = "linux-boot-profile") {
-                crate::arch::x86_64::cpu::linux_boot_profile_record_lifecycle_phase(
+                crate::arch::current::cpu::linux_boot_profile_record_lifecycle_phase(
                     9,
                     reference_started,
                 );
@@ -3740,21 +3740,21 @@ fn release_live_process_address_space(
             } else if crate::linux_file_cache::contains(mapping.frame) {
                 continue;
             } else {
-                let ownership_started = crate::arch::x86_64::timer::timestamp_counter();
+                let ownership_started = crate::arch::current::timer::timestamp_counter();
                 let owned = memory::frame_owner(mapping.frame).is_some();
                 if cfg!(feature = "linux-boot-profile") {
-                    crate::arch::x86_64::cpu::linux_boot_profile_record_lifecycle_phase(
+                    crate::arch::current::cpu::linux_boot_profile_record_lifecycle_phase(
                         10,
                         ownership_started,
                     );
                 }
                 if owned {
-                    let scrub_started = crate::arch::x86_64::timer::timestamp_counter();
+                    let scrub_started = crate::arch::current::timer::timestamp_counter();
                     if !scrub_and_release_process_frames(core::slice::from_ref(&mapping.frame)) {
                         return false;
                     }
                     if cfg!(feature = "linux-boot-profile") {
-                        crate::arch::x86_64::cpu::linux_boot_profile_record_lifecycle_phase(
+                        crate::arch::current::cpu::linux_boot_profile_record_lifecycle_phase(
                             11,
                             scrub_started,
                         );
@@ -3764,10 +3764,10 @@ fn release_live_process_address_space(
         }
     }
     for frame in space.hierarchy() {
-        let ownership_started = crate::arch::x86_64::timer::timestamp_counter();
+        let ownership_started = crate::arch::current::timer::timestamp_counter();
         let owned = memory::frames_owned_by(memory::FrameOwner::KERNEL, &[*frame]);
         if cfg!(feature = "linux-boot-profile") {
-            crate::arch::x86_64::cpu::linux_boot_profile_record_lifecycle_phase(
+            crate::arch::current::cpu::linux_boot_profile_record_lifecycle_phase(
                 10,
                 ownership_started,
             );
@@ -3776,12 +3776,12 @@ fn release_live_process_address_space(
             release_batch[release_count] = *frame;
             release_count += 1;
             if release_count == release_batch.len() {
-                let scrub_started = crate::arch::x86_64::timer::timestamp_counter();
+                let scrub_started = crate::arch::current::timer::timestamp_counter();
                 if !memory::scrub_and_release_frames(memory::FrameOwner::KERNEL, &release_batch) {
                     return false;
                 }
                 if cfg!(feature = "linux-boot-profile") {
-                    crate::arch::x86_64::cpu::linux_boot_profile_record_lifecycle_phase(
+                    crate::arch::current::cpu::linux_boot_profile_record_lifecycle_phase(
                         11,
                         scrub_started,
                     );
@@ -3790,17 +3790,17 @@ fn release_live_process_address_space(
             }
         }
     }
-    let scrub_started = crate::arch::x86_64::timer::timestamp_counter();
+    let scrub_started = crate::arch::current::timer::timestamp_counter();
     let released = release_count == 0
         || memory::scrub_and_release_frames(
             memory::FrameOwner::KERNEL,
             &release_batch[..release_count],
         );
     if cfg!(feature = "linux-boot-profile") && release_count != 0 {
-        crate::arch::x86_64::cpu::linux_boot_profile_record_lifecycle_phase(11, scrub_started);
+        crate::arch::current::cpu::linux_boot_profile_record_lifecycle_phase(11, scrub_started);
     }
     if cfg!(feature = "linux-boot-profile") {
-        crate::arch::x86_64::cpu::linux_boot_profile_record_lifecycle_phase(
+        crate::arch::current::cpu::linux_boot_profile_record_lifecycle_phase(
             8,
             frame_release_started,
         );

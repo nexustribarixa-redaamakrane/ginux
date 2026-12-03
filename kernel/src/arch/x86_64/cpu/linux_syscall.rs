@@ -33,7 +33,7 @@ pub(super) extern "sysv64" fn linux_syscall_handler(
     if number == LINUX_SCHED_YIELD_SYSCALL
         && fast_runtime_syscall
         && current_linux_runtime_cpu_index() != 0
-        && current_linux_thread_slot() == crate::arch::x86_64::smp::linux_runtime_thread_slot()
+        && current_linux_thread_slot() == crate::arch::current::smp::linux_runtime_thread_slot()
     {
         return 0;
     }

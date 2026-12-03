@@ -929,7 +929,7 @@ pub(crate) fn expire_linux_waits_from_timer(frame: &mut UserInterruptFrame) {
             ));
             serial_write("/");
             serial_write_u64(u64::from(
-                crate::arch::x86_64::smp::linux_runtime_thread_is_remote(slot),
+                crate::arch::current::smp::linux_runtime_thread_is_remote(slot),
             ));
             serial_write("\r\n");
         }

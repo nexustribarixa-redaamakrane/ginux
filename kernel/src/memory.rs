@@ -1,6 +1,6 @@
 use crate::sync::{IrqSpinLock, LockRank};
 use crate::{
-    arch::x86_64::paging, BootInfo, UefiMemoryDescriptor, EFI_BOOT_SERVICES_CODE,
+    arch::current::paging, BootInfo, UefiMemoryDescriptor, EFI_BOOT_SERVICES_CODE,
     EFI_BOOT_SERVICES_DATA, EFI_CONVENTIONAL_MEMORY,
 };
 use core::mem::MaybeUninit;
@@ -978,7 +978,7 @@ pub(crate) fn allocate_runtime_extent<const N: usize>() -> Option<[FrameLease; N
     if !PHYSICAL_MEMORY.initialized.load(Ordering::Acquire) || N == 0 {
         return None;
     }
-    let slot = crate::arch::x86_64::cpu::current_container_slot()?;
+    let slot = crate::arch::current::cpu::current_container_slot()?;
     let existing = PHYSICAL_MEMORY.runtime_extent_starts[slot].load(Ordering::Acquire);
     let count = PHYSICAL_MEMORY.runtime_extent_counts[slot].load(Ordering::Acquire);
     let start = if existing != 0 {

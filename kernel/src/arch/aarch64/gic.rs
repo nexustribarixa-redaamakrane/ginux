@@ -1,0 +1,188 @@
+//! Minimal GICv2/GICv3 driver for QEMU virt (AArch64).
+
+use core::ptr::{read_volatile, write_volatile};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+
+const GICD_BASE: usize = 0x0800_0000;
+const GICC_BASE: usize = 0x0801_0000;
+const GICR_BASE: usize = 0x080A_0000;
+
+const GICD_CTLR: usize = 0x000;
+const GICD_TYPER: usize = 0x004;
+const GICD_ISENABLER: usize = 0x100;
+const GICD_IGROUPR: usize = 0x080;
+const GICD_IPRIORITYR: usize = 0x400;
+const GICD_ITARGETSR: usize = 0x800;
+
+const GICC_CTLR: usize = 0x000;
+const GICC_PMR: usize = 0x004;
+const GICC_IAR: usize = 0x00c;
+const GICC_EOIR: usize = 0x010;
+
+// GICv3 redistributor
+const GICR_CTLR: usize = 0x0000;
+const GICR_WAKER: usize = 0x0014;
+const GICR_SGI_BASE: usize = 0x10000;
+const GICR_ISENABLER0: usize = GICR_SGI_BASE + 0x100;
+const GICR_IPRIORITYR: usize = GICR_SGI_BASE + 0x400;
+const GICR_IGROUPR0: usize = GICR_SGI_BASE + 0x080;
+
+static INITIALIZED: AtomicBool = AtomicBool::new(false);
+static VERSION: AtomicU8 = AtomicU8::new(0); // 2 or 3
+
+unsafe fn mmio_write32(base: usize, offset: usize, value: u32) { write_volatile((base + offset) as *mut u32, value); }
+unsafe fn mmio_read32(base: usize, offset: usize) -> u32 { read_volatile((base + offset) as *const u32) }
+
+fn gicv3() -> bool { VERSION.load(Ordering::Acquire) == 3 }
+
+unsafe fn gicd_write(o: usize, v: u32) { mmio_write32(GICD_BASE, o, v); }
+unsafe fn gicd_read(o: usize) -> u32 { mmio_read32(GICD_BASE, o) }
+unsafe fn gicc_write(o: usize, v: u32) { mmio_write32(GICC_BASE, o, v); }
+unsafe fn gicc_read(o: usize) -> u32 { mmio_read32(GICC_BASE, o) }
+
+unsafe fn icc_sre_el1_write(v: u64) { core::arch::asm!("msr icc_sre_el1, {}", in(reg) v, options(nostack, preserves_flags)); }
+unsafe fn icc_pmr_el1_write(v: u64) { core::arch::asm!("msr icc_pmr_el1, {}", in(reg) v, options(nostack, preserves_flags)); }
+unsafe fn icc_igrpen1_el1_write(v: u64) { core::arch::asm!("msr icc_igrpen1_el1, {}", in(reg) v, options(nostack, preserves_flags)); }
+unsafe fn icc_iar1_el1_read() -> u64 { let v: u64; core::arch::asm!("mrs {}, icc_iar1_el1", out(reg) v, options(nostack, preserves_flags)); v }
+unsafe fn icc_eoir1_el1_write(v: u64) { core::arch::asm!("msr icc_eoir1_el1, {}", in(reg) v, options(nostack, preserves_flags)); }
+
+unsafe fn init_gicv3() -> bool {
+    // Wake redistributor 0
+    let mut waker = mmio_read32(GICR_BASE, GICR_WAKER);
+    waker &= !(1 << 1); // clear ProcessorSleep
+    mmio_write32(GICR_BASE, GICR_WAKER, waker);
+    for _ in 0..100000 {
+        if mmio_read32(GICR_BASE, GICR_WAKER) & (1 << 2) == 0 { break; }
+        core::hint::spin_loop();
+    }
+
+    let typer = gicd_read(GICD_TYPER);
+    let it_lines = ((typer & 0x1f) + 1) as usize;
+    gicd_write(GICD_CTLR, 0);
+    for i in 0..it_lines {
+        gicd_write(GICD_ISENABLER + i * 4, 0);
+        gicd_write(GICD_IGROUPR + i * 4, 0xffffffff);
+    }
+    for i in 0..(it_lines * 8).min(1020) {
+        let reg = GICD_IPRIORITYR + (i & !3);
+        let shift = (i & 3) * 8;
+        let mut v = gicd_read(reg);
+        v &= !(0xff << shift);
+        v |= 0xa0 << shift;
+        gicd_write(reg, v);
+    }
+    // SGI/PPI for redistributor 0
+    mmio_write32(GICR_BASE, GICR_IGROUPR0, 0xffffffff);
+    for i in 0..32u32 {
+        let reg = GICR_IPRIORITYR + ((i as usize / 4) * 4);
+        let shift = (i % 4) * 8;
+        let mut v = mmio_read32(GICR_BASE, reg);
+        v &= !(0xff << shift);
+        v |= 0xa0 << shift;
+        mmio_write32(GICR_BASE, reg, v);
+    }
+
+    gicd_write(GICD_CTLR, 2); // EnableGrp1NS
+    icc_sre_el1_write(1);
+    icc_pmr_el1_write(0xff);
+    icc_igrpen1_el1_write(1);
+    true
+}
+
+unsafe fn init_gicv2() -> bool {
+    let typer = gicd_read(GICD_TYPER);
+    let it_lines = ((typer & 0x1f) + 1) as usize;
+    gicd_write(GICD_CTLR, 0);
+    for i in 0..it_lines { gicd_write(GICD_ISENABLER + i * 4, 0); }
+    for i in 0..(it_lines * 8).min(1020) {
+        let byte_off = i;
+        let reg = GICD_IPRIORITYR + (byte_off & !3);
+        let shift = (byte_off & 3) * 8;
+        let mut v = gicd_read(reg);
+        v &= !(0xff << shift);
+        v |= 0xa0 << shift;
+        gicd_write(reg, v);
+        let reg_t = GICD_ITARGETSR + (byte_off & !3);
+        let mut vt = gicd_read(reg_t);
+        vt &= !(0xff << shift);
+        vt |= 0x01 << shift;
+        gicd_write(reg_t, vt);
+    }
+    gicd_write(GICD_CTLR, 1);
+    gicc_write(GICC_PMR, 0xf0);
+    gicc_write(GICC_CTLR, 1);
+    true
+}
+
+fn cpu_index() -> usize {
+    let mpidr: u64;
+    unsafe { core::arch::asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nomem, nostack, preserves_flags)); }
+    (mpidr & 0xff) as usize
+}
+
+unsafe fn init_gicv3_cpu() {
+    let base = GICR_BASE + cpu_index() * 0x20_000;
+    let mut waker = mmio_read32(base, GICR_WAKER);
+    waker &= !(1 << 1);
+    mmio_write32(base, GICR_WAKER, waker);
+    for _ in 0..100000 {
+        if mmio_read32(base, GICR_WAKER) & (1 << 2) == 0 { break; }
+        core::hint::spin_loop();
+    }
+    mmio_write32(base, GICR_IGROUPR0, 0xffff_ffff);
+    for i in 0..32u32 {
+        let reg = GICR_IPRIORITYR + ((i as usize / 4) * 4);
+        let shift = (i % 4) * 8;
+        let mut v = mmio_read32(base, reg);
+        v &= !(0xff << shift);
+        v |= 0xa0 << shift;
+        mmio_write32(base, reg, v);
+    }
+    icc_sre_el1_write(1);
+    icc_pmr_el1_write(0xff);
+    icc_igrpen1_el1_write(1);
+}
+
+unsafe fn init_gicv2_cpu() {
+    gicc_write(GICC_PMR, 0xf0);
+    gicc_write(GICC_CTLR, 1);
+}
+
+pub(crate) fn init_cpu() {
+    if !INITIALIZED.load(Ordering::Acquire) { return; }
+    unsafe { if gicv3() { init_gicv3_cpu(); } else { init_gicv2_cpu(); } }
+}
+
+pub(crate) fn init() -> bool {
+    unsafe {
+        let pidr2 = mmio_read32(GICD_BASE, 0x0FE8);
+        let arch = (pidr2 >> 4) & 0xf;
+        let ok = if arch >= 3 { VERSION.store(3, Ordering::Release); init_gicv3() } else { VERSION.store(2, Ordering::Release); init_gicv2() };
+        if ok { INITIALIZED.store(true, Ordering::Release); }
+        ok
+    }
+}
+
+pub(crate) fn enable_irq(irq: u32) {
+    if !INITIALIZED.load(Ordering::Acquire) { return; }
+    unsafe {
+        if irq < 32 && gicv3() {
+            mmio_write32(GICR_BASE, GICR_ISENABLER0, 1u32 << (irq % 32));
+        } else {
+            let reg = GICD_ISENABLER + ((irq as usize / 32) * 4);
+            mmio_write32(GICD_BASE, reg, 1u32 << (irq % 32));
+        }
+    }
+}
+
+pub(crate) fn acknowledge() -> u32 {
+    if !INITIALIZED.load(Ordering::Acquire) { return 1023; }
+    unsafe { if gicv3() { icc_iar1_el1_read() as u32 & 0x3ff } else { gicc_read(GICC_IAR) & 0x3ff } }
+}
+
+pub(crate) fn end_of_interrupt(irq: u32) {
+    if !INITIALIZED.load(Ordering::Acquire) { return; }
+    unsafe { if gicv3() { icc_eoir1_el1_write((irq & 0x3ff) as u64); } else { gicc_write(GICC_EOIR, irq & 0x3ff); } }
+}
+
+pub(crate) fn version() -> u8 { VERSION.load(Ordering::Acquire) }

@@ -2559,7 +2559,7 @@ fn address_space_root_is_owned(domain_raw: u64, root: u64) -> bool {
     let Some(owner) = crate::memory::FrameOwner::domain(domain_raw) else {
         return false;
     };
-    let Some(frames) = crate::arch::x86_64::paging::validated_user_root_frames(root) else {
+    let Some(frames) = crate::arch::current::paging::validated_user_root_frames(root) else {
         return false;
     };
     (frames.base_count() == crate::address_space::USER_ADDRESS_SPACE_FRAMES

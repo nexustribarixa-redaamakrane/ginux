@@ -15,7 +15,7 @@ use smoltcp::{
 };
 
 use crate::{
-    arch::x86_64::{
+    arch::current::{
         cpu::linux_startup_random,
         iommu::{DeviceTranslation, DeviceTranslationProfile},
         paging::MmioMapping,
@@ -228,7 +228,7 @@ static SOCKET_RUNTIME_OWNER: SocketRuntimeOwner = SocketRuntimeOwner {
 };
 
 fn current_owner() -> u8 {
-    crate::arch::x86_64::cpu::current_container_slot().unwrap_or(crate::control_abi::DOMAIN_LIMIT)
+    crate::arch::current::cpu::current_container_slot().unwrap_or(crate::control_abi::DOMAIN_LIMIT)
         as u8
 }
 

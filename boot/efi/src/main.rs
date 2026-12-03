@@ -18,7 +18,10 @@ type EfiHandle = *mut c_void;
 type EfiStatus = usize;
 
 const EFI_SUCCESS: EfiStatus = 0;
+#[cfg(target_arch = "x86_64")]
 const COM1: u16 = 0x3f8;
+#[cfg(target_arch = "aarch64")]
+const PL011_BASE: usize = 0x0900_0000;
 const MEMORY_MAP_CAPACITY: usize = 128 * 1024;
 const PAGE_SIZE: usize = 4096;
 // The kernel runs from this image and its bootstrap page tables identity-map
@@ -326,9 +329,10 @@ extern "efiapi" fn efi_main(image: EfiHandle, system_table: *mut EfiSystemTable)
 }
 
 /// Firmware may load the image at its 5 GiB link base (or anywhere else) when
-/// RAM exists there, but the kernel requires its image inside the initial
+/// RAM exists there, but the x86_64 kernel requires its image inside the initial
 /// identity map. Copy the image below 4 GiB, reapply its base relocations,
 /// and continue in the copy. Returns `None` when no move is needed.
+#[cfg(target_arch = "x86_64")]
 unsafe fn run_below_identity_limit(
     image: EfiHandle,
     system_table: *mut EfiSystemTable,
@@ -376,6 +380,14 @@ unsafe fn run_below_identity_limit(
     let entry = efi_main as EfiMain as usize - image_base as usize + copy as usize;
     let entry = core::mem::transmute::<usize, EfiMain>(entry);
     Some(entry(image, system_table))
+}
+
+#[cfg(target_arch = "aarch64")]
+unsafe fn run_below_identity_limit(
+    _image: EfiHandle,
+    _system_table: *mut EfiSystemTable,
+) -> Option<EfiStatus> {
+    None
 }
 
 fn running_image_base() -> *const u8 {
@@ -489,7 +501,14 @@ unsafe fn locate_framebuffer(boot_services: *mut EfiBootServices) -> Framebuffer
     ) != EFI_SUCCESS
         || protocol.is_null()
     {
-        panic!("UEFI did not provide graphics output");
+        return FramebufferHandoff {
+            base: 0,
+            size: 0,
+            width: 0,
+            height: 0,
+            stride: 0,
+            format: 0,
+        };
     }
     let graphics = protocol.cast::<EfiGraphicsOutputProtocol>();
     let initial_mode = (*graphics).mode;
@@ -652,11 +671,8 @@ fn serial_write_u64(mut value: u64) {
             break;
         }
     }
-    for byte in &digits[index..] {
-        while unsafe { inb(COM1 + 5) } & 0x20 == 0 {
-            core::hint::spin_loop();
-        }
-        unsafe { outb(COM1, *byte) };
+    if let Ok(text) = core::str::from_utf8(&digits[index..]) {
+        serial_write(text);
     }
 }
 
@@ -678,6 +694,7 @@ fn serial_write_hex(value: u64) {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 fn serial_init() {
     // SAFETY: COM1 is part of the pinned QEMU machine profile. These accesses only
     // configure that emulated UART and do not touch memory.
@@ -692,6 +709,10 @@ fn serial_init() {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+fn serial_init() {}
+
+#[cfg(target_arch = "x86_64")]
 fn serial_write(message: &str) {
     for byte in message.bytes() {
         while unsafe { inb(COM1 + 5) } & 0x20 == 0 {
@@ -703,6 +724,14 @@ fn serial_write(message: &str) {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+fn serial_write(message: &str) {
+    for byte in message.bytes() {
+        unsafe { core::ptr::write_volatile(PL011_BASE as *mut u32, byte as u32); }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
 unsafe fn outb(port: u16, value: u8) {
     asm!(
         "out dx, al",
@@ -712,6 +741,7 @@ unsafe fn outb(port: u16, value: u8) {
     );
 }
 
+#[cfg(target_arch = "x86_64")]
 unsafe fn inb(port: u16) -> u8 {
     let value: u8;
     asm!(

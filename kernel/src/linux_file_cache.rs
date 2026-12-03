@@ -1,4 +1,4 @@
-use crate::{arch::x86_64::cpu, control_abi, memory};
+use crate::{arch::current::cpu, control_abi, memory};
 use core::cell::UnsafeCell;
 
 const PAGE_SIZE: usize = 4096;

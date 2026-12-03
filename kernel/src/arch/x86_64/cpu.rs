@@ -3084,7 +3084,7 @@ pub(crate) fn execute_cross_cpu_runtime_operation(operation: u64) -> bool {
 }
 
 pub(crate) fn verify_cross_cpu_linux_runtime_mechanisms() -> bool {
-    if crate::arch::x86_64::smp::online_count() == 1 {
+    if crate::arch::current::smp::online_count() == 1 {
         return true;
     }
     let cpu = 1;
@@ -3092,7 +3092,7 @@ pub(crate) fn verify_cross_cpu_linux_runtime_mechanisms() -> bool {
     let signal_slot = linux_process::PROCESS_LIMIT - 1;
     if crate::linux_signal::clear(instance, crate::linux_signal::Scope::Process, signal_slot)
         .is_err()
-        || !crate::arch::x86_64::smp::execute_runtime_operation(cpu, CROSS_CPU_RUNTIME_SIGNAL)
+        || !crate::arch::current::smp::execute_runtime_operation(cpu, CROSS_CPU_RUNTIME_SIGNAL)
     {
         return false;
     }
@@ -3127,7 +3127,7 @@ pub(crate) fn verify_cross_cpu_linux_runtime_mechanisms() -> bool {
         .store(LINUX_THREAD_WAIT_FUTEX, Ordering::Release);
     X86_RUNTIME.LINUX_THREAD_STATES[futex_slot].store(LINUX_THREAD_BLOCKED, Ordering::Release);
     let futex_woke =
-        crate::arch::x86_64::smp::execute_runtime_operation(cpu, CROSS_CPU_RUNTIME_FUTEX_WAKE)
+        crate::arch::current::smp::execute_runtime_operation(cpu, CROSS_CPU_RUNTIME_FUTEX_WAKE)
             && X86_RUNTIME.LINUX_THREAD_STATES[futex_slot].load(Ordering::Acquire)
                 == LINUX_THREAD_READY
             && X86_RUNTIME.LINUX_THREAD_WAIT_KINDS[futex_slot].load(Ordering::Acquire)
@@ -3145,7 +3145,7 @@ pub(crate) fn verify_cross_cpu_linux_runtime_mechanisms() -> bool {
     let Ok((socket_sender, socket_receiver)) = crate::linux_socket::open_pair(1) else {
         return false;
     };
-    let socket_sent = crate::arch::x86_64::smp::execute_runtime_operation(
+    let socket_sent = crate::arch::current::smp::execute_runtime_operation(
         cpu,
         CROSS_CPU_RUNTIME_SOCKET_SEND | (u64::from(socket_sender) << 8),
     );
@@ -3189,7 +3189,7 @@ pub(crate) fn verify_cross_cpu_linux_runtime_mechanisms() -> bool {
     let Some(pipe_receiver) = linux_socket_slot(pipe_reader) else {
         return false;
     };
-    let pipe_sent = crate::arch::x86_64::smp::execute_runtime_operation(
+    let pipe_sent = crate::arch::current::smp::execute_runtime_operation(
         cpu,
         CROSS_CPU_RUNTIME_PIPE_SEND | (u64::from(pipe_sender) << 8),
     );
@@ -6562,7 +6562,7 @@ fn linux_thread_handle_by_tid(tid: u64) -> Option<LinuxThreadHandle> {
 
 fn ready_linux_thread_handle() -> Option<LinuxThreadHandle> {
     if current_linux_runtime_cpu_index() != 0 {
-        let slot = crate::arch::x86_64::smp::linux_runtime_thread_slot()?;
+        let slot = crate::arch::current::smp::linux_runtime_thread_slot()?;
         return (X86_RUNTIME.LINUX_THREAD_STATES[slot].load(Ordering::SeqCst)
             == LINUX_THREAD_READY)
             .then(|| linux_thread_handle(slot))
@@ -6579,7 +6579,7 @@ fn ready_linux_thread_handle() -> Option<LinuxThreadHandle> {
     (1..=LINUX_THREAD_LIMIT).find_map(|offset| {
         let slot = after.wrapping_add(offset) % LINUX_THREAD_LIMIT;
         (X86_RUNTIME.LINUX_THREAD_STATES[slot].load(Ordering::SeqCst) == LINUX_THREAD_READY
-            && !crate::arch::x86_64::smp::linux_runtime_thread_is_remote(slot))
+            && !crate::arch::current::smp::linux_runtime_thread_is_remote(slot))
         .then(|| linux_thread_handle(slot))
         .flatten()
         .filter(|handle| linux_thread_return_context(*handle).is_some())
@@ -6588,7 +6588,7 @@ fn ready_linux_thread_handle() -> Option<LinuxThreadHandle> {
 
 fn yield_ready_linux_thread_handle() -> Option<LinuxThreadHandle> {
     if current_linux_runtime_cpu_index() != 0 {
-        let slot = crate::arch::x86_64::smp::linux_runtime_thread_slot()?;
+        let slot = crate::arch::current::smp::linux_runtime_thread_slot()?;
         return (X86_RUNTIME.LINUX_THREAD_STATES[slot].load(Ordering::Acquire)
             == LINUX_THREAD_READY)
             .then(|| linux_thread_handle(slot))
@@ -11983,7 +11983,7 @@ fn linux_schedule_new_thread(
             let Some(general) = linux_thread_resume_general(child, child_context) else {
                 return LINUX_EINVAL;
             };
-            if crate::arch::x86_64::smp::begin_linux_runtime_thread(
+            if crate::arch::current::smp::begin_linux_runtime_thread(
                 root,
                 child.slot,
                 child.generation,
@@ -38818,7 +38818,7 @@ fn linux_available_cpu_mask() -> u64 {
 }
 
 fn linux_available_cpu_count() -> usize {
-    let online = crate::arch::x86_64::smp::online_count().max(1);
+    let online = crate::arch::current::smp::online_count().max(1);
     let domain_limit = current_container_slot()
         .map(|slot| usize::from(X86_RUNTIME.CONTAINER_CPU_COUNTS[slot].load(Ordering::Acquire)))
         .unwrap_or(online);

@@ -399,7 +399,7 @@ fn find_indexed_in<'a>(
 }
 
 fn find_visible<'a>(rootfs: &Rootfs<'a>, path: &[u8]) -> Option<(usize, Entry<'a>)> {
-    if let Some(slot) = crate::arch::x86_64::cpu::current_container_slot() {
+    if let Some(slot) = crate::arch::current::cpu::current_container_slot() {
         if index_table(slot).is_some() {
             return find_indexed(slot, rootfs, path);
         }
@@ -487,7 +487,7 @@ fn remove_index_children(rootfs: &Rootfs<'_>, table: &mut [PathIndexEntry], pare
 }
 
 fn rootfs() -> Option<Rootfs<'static>> {
-    rootfs_for(crate::arch::x86_64::cpu::current_container_slot()?)
+    rootfs_for(crate::arch::current::cpu::current_container_slot()?)
 }
 
 fn rootfs_for(slot: usize) -> Option<Rootfs<'static>> {
@@ -603,7 +603,7 @@ fn resolve_at_in(
         0
     } else {
         let index = usize::from(directory).checked_sub(ENTRY_HANDLE_BASE)?;
-        let slot = crate::arch::x86_64::cpu::current_container_slot()?;
+        let slot = crate::arch::current::cpu::current_container_slot()?;
         let entry = rootfs.entry_at_offset(entry_offset(slot, index)?)?;
         if entry.kind != EntryKind::Directory {
             return None;
@@ -638,7 +638,7 @@ pub(crate) fn copy_path(handle: u16, output: &mut [u8]) -> Option<usize> {
         return Some(0);
     }
     let index = usize::from(handle).checked_sub(ENTRY_HANDLE_BASE)?;
-    let slot = crate::arch::x86_64::cpu::current_container_slot()?;
+    let slot = crate::arch::current::cpu::current_container_slot()?;
     let entry = rootfs_for(slot)?.entry_at_offset(entry_offset(slot, index)?)?;
     copy_entry_path(entry, output)
 }
@@ -728,7 +728,7 @@ fn replace_link_path(
 
 pub(crate) fn entry(handle: u16) -> Option<Entry<'static>> {
     let index = usize::from(handle).checked_sub(ENTRY_HANDLE_BASE)?;
-    let slot = crate::arch::x86_64::cpu::current_container_slot()?;
+    let slot = crate::arch::current::cpu::current_container_slot()?;
     let cache = usize::from(handle) % ENTRY_CACHE_SLOTS;
     let rootfs = rootfs_for(slot)?;
     if PUBLISHED_ROOTFS.entry_cache_handles[slot][cache].load(Ordering::Acquire) == handle {
@@ -749,7 +749,7 @@ fn clear_entry_cache(slot: usize) {
 }
 
 pub(crate) fn next_child(directory: u16, cursor: usize) -> Option<Option<Child>> {
-    let slot = crate::arch::x86_64::cpu::current_container_slot()?;
+    let slot = crate::arch::current::cpu::current_container_slot()?;
     let rootfs = rootfs()?;
     let parent_index = if directory == ROOT_HANDLE {
         rootfs.entry_count()

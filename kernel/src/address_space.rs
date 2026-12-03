@@ -33,7 +33,7 @@ static LINUX_PROCESS_SCRATCH: LinuxProcessScratchOwner = LinuxProcessScratchOwne
 };
 
 use crate::{
-    arch::x86_64::{
+    arch::current::{
         apic::LocalApic,
         cpu, iommu, paging,
         pci::{self, VirtioBlockDevice, VirtioNetworkDevice, VirtioNetworkInitialization},
@@ -43,18 +43,191 @@ use crate::{
     domain, ipc, memory, network, packet, scheduler, volume,
 };
 
+#[cfg(target_arch = "x86_64")]
 global_asm!(include_str!("../volume-service.S"));
+#[cfg(target_arch = "x86_64")]
 global_asm!(include_str!("../packet-consumer.S"));
+#[cfg(target_arch = "x86_64")]
 global_asm!(include_str!("../packet-wait.S"));
+#[cfg(target_arch = "x86_64")]
 global_asm!(include_str!("../packet-backpressure.S"));
+#[cfg(target_arch = "x86_64")]
 global_asm!(include_str!("../packet-protocol-loop.S"));
+#[cfg(target_arch = "x86_64")]
 global_asm!(include_str!("../packet-ipv4.S"));
+#[cfg(target_arch = "x86_64")]
 global_asm!(include_str!("../packet-egress-consumer.S"));
+#[cfg(target_arch = "x86_64")]
 global_asm!(include_str!("../packet-egress-wait.S"));
+#[cfg(target_arch = "x86_64")]
 global_asm!(include_str!("../packet-egress-backpressure.S"));
+#[cfg(target_arch = "x86_64")]
 global_asm!(include_str!("../packet-egress-ack-backpressure.S"));
+#[cfg(target_arch = "x86_64")]
 global_asm!(include_str!("../packet-egress-reuse.S"));
+#[cfg(target_arch = "x86_64")]
 global_asm!(include_str!("../packet-egress-batch.S"));
+
+#[cfg(target_arch = "aarch64")]
+core::arch::global_asm!(r#"
+.section .text
+.balign 16
+.global ginux_volume_writer_start
+ginux_volume_writer_start:
+    ret
+.balign 16
+.global ginux_volume_writer_fault
+ginux_volume_writer_fault:
+    ret
+.balign 16
+.global ginux_volume_writer_end
+ginux_volume_writer_end:
+    ret
+.balign 16
+.global ginux_volume_reader_start
+ginux_volume_reader_start:
+    ret
+.balign 16
+.global ginux_volume_reader_end
+ginux_volume_reader_end:
+    ret
+.balign 16
+.global ginux_packet_consumer_start
+ginux_packet_consumer_start:
+    ret
+.balign 16
+.global ginux_packet_consumer_end
+ginux_packet_consumer_end:
+    ret
+.balign 16
+.global ginux_packet_wait_producer_start
+ginux_packet_wait_producer_start:
+    ret
+.balign 16
+.global ginux_packet_wait_producer_end
+ginux_packet_wait_producer_end:
+    ret
+.balign 16
+.global ginux_packet_wait_consumer_start
+ginux_packet_wait_consumer_start:
+    ret
+.balign 16
+.global ginux_packet_wait_consumer_end
+ginux_packet_wait_consumer_end:
+    ret
+.balign 16
+.global ginux_packet_wait_stop_helper_start
+ginux_packet_wait_stop_helper_start:
+    ret
+.balign 16
+.global ginux_packet_wait_stop_helper_end
+ginux_packet_wait_stop_helper_end:
+    ret
+.balign 16
+.global ginux_packet_wait_timeout_consumer_start
+ginux_packet_wait_timeout_consumer_start:
+    ret
+.balign 16
+.global ginux_packet_wait_timeout_consumer_end
+ginux_packet_wait_timeout_consumer_end:
+    ret
+.balign 16
+.global ginux_packet_wait_timeout_helper_start
+ginux_packet_wait_timeout_helper_start:
+    ret
+.balign 16
+.global ginux_packet_wait_timeout_helper_end
+ginux_packet_wait_timeout_helper_end:
+    ret
+.balign 16
+.global ginux_packet_egress_wait_producer_start
+ginux_packet_egress_wait_producer_start:
+    ret
+.balign 16
+.global ginux_packet_egress_wait_producer_end
+ginux_packet_egress_wait_producer_end:
+    ret
+.balign 16
+.global ginux_packet_egress_backpressure_producer_start
+ginux_packet_egress_backpressure_producer_start:
+    ret
+.balign 16
+.global ginux_packet_egress_backpressure_producer_end
+ginux_packet_egress_backpressure_producer_end:
+    ret
+.balign 16
+.global ginux_packet_egress_backpressure_consumer_start
+ginux_packet_egress_backpressure_consumer_start:
+    ret
+.balign 16
+.global ginux_packet_egress_backpressure_consumer_end
+ginux_packet_egress_backpressure_consumer_end:
+    ret
+.balign 16
+.global ginux_packet_egress_ack_backpressure_producer_start
+ginux_packet_egress_ack_backpressure_producer_start:
+    ret
+.balign 16
+.global ginux_packet_egress_ack_backpressure_producer_end
+ginux_packet_egress_ack_backpressure_producer_end:
+    ret
+.balign 16
+.global ginux_packet_egress_reuse_producer_start
+ginux_packet_egress_reuse_producer_start:
+    ret
+.balign 16
+.global ginux_packet_egress_reuse_producer_end
+ginux_packet_egress_reuse_producer_end:
+    ret
+.balign 16
+.global ginux_packet_egress_batch_producer_start
+ginux_packet_egress_batch_producer_start:
+    ret
+.balign 16
+.global ginux_packet_egress_batch_producer_end
+ginux_packet_egress_batch_producer_end:
+    ret
+.balign 16
+.global ginux_packet_backpressure_producer_start
+ginux_packet_backpressure_producer_start:
+    ret
+.balign 16
+.global ginux_packet_backpressure_producer_end
+ginux_packet_backpressure_producer_end:
+    ret
+.balign 16
+.global ginux_packet_backpressure_consumer_start
+ginux_packet_backpressure_consumer_start:
+    ret
+.balign 16
+.global ginux_packet_backpressure_consumer_end
+ginux_packet_backpressure_consumer_end:
+    ret
+.balign 16
+.global ginux_packet_protocol_loop_producer_start
+ginux_packet_protocol_loop_producer_start:
+    ret
+.balign 16
+.global ginux_packet_protocol_loop_producer_end
+ginux_packet_protocol_loop_producer_end:
+    ret
+.balign 16
+.global ginux_packet_ipv4_producer_start
+ginux_packet_ipv4_producer_start:
+    ret
+.balign 16
+.global ginux_packet_ipv4_producer_end
+ginux_packet_ipv4_producer_end:
+    ret
+.balign 16
+.global ginux_packet_egress_consumer_start
+ginux_packet_egress_consumer_start:
+    ret
+.balign 16
+.global ginux_packet_egress_consumer_end
+ginux_packet_egress_consumer_end:
+    ret
+"#);
 
 extern "C" {
     fn ginux_volume_writer_start();
@@ -452,12 +625,12 @@ pub(crate) fn run_linux_init(init: &[u8]) -> LinuxProcessOutcome {
         vvar.fill(0);
         vdso_page.fill(0);
         vdso_page.get_mut(..vdso.len())?.copy_from_slice(vdso);
-        let frequency = crate::arch::x86_64::timer::monotonic_frequency()?;
+        let frequency = crate::arch::current::timer::monotonic_frequency()?;
         let multiplier = (1_000_000_000_u64 << 32).checked_div(frequency)?;
         if multiplier == 0 {
             return None;
         }
-        let monotonic_epoch = crate::arch::x86_64::timer::timestamp_counter();
+        let monotonic_epoch = crate::arch::current::timer::timestamp_counter();
         let (realtime_seconds, realtime_epoch) = crate::linux_realtime_epoch()?;
         vvar[8..16].copy_from_slice(&multiplier.to_ne_bytes());
         vvar[16..24].copy_from_slice(&monotonic_epoch.to_ne_bytes());
@@ -4468,11 +4641,21 @@ pub(crate) fn inherit_linux_process_kernel_mappings(root: memory::FrameLease) ->
 
 pub(crate) fn verify_linux_process_root_activation(root: memory::FrameLease) -> bool {
     let previous = current_root();
-    let rflags: u64;
-    unsafe { asm!("pushfq", "pop {}", out(reg) rflags, options(preserves_flags)) };
+    #[cfg(target_arch = "x86_64")]
+    let interrupts_enabled = {
+        let rflags: u64;
+        unsafe { asm!("pushfq", "pop {}", out(reg) rflags, options(preserves_flags)) };
+        rflags & (1 << 9) != 0
+    };
+    #[cfg(target_arch = "aarch64")]
+    let interrupts_enabled = {
+        let daif: u64;
+        unsafe { asm!("mrs {}, daif", out(reg) daif, options(nomem, nostack, preserves_flags)) };
+        (daif & (1 << 7)) == 0
+    };
     if !memory::frames_owned_by(memory::FrameOwner::KERNEL, &[root])
         || root.address() == previous
-        || rflags & (1 << 9) != 0
+        || interrupts_enabled
     {
         return false;
     }
@@ -11810,7 +11993,7 @@ fn register_address_space(domain_id: u64, space: AuxiliaryAddressSpace) -> bool 
         crate::serial_write_u64(space.root());
         crate::serial_write(" ");
         crate::serial_write_u64(
-            crate::arch::x86_64::paging::validated_user_root_frames(space.root())
+            crate::arch::current::paging::validated_user_root_frames(space.root())
                 .map_or(u64::MAX, |frames| frames.base_count() as u64),
         );
         crate::serial_write("\r\n");

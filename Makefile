@@ -1,29 +1,45 @@
 SHELL := /bin/bash
 
-TARGET := x86_64-unknown-uefi
+ARCH ?= x86_64
 PROFILE ?= release
 CARGO_PROFILE_FLAG := $(if $(filter release,$(PROFILE)),--release,)
+
+ifeq ($(ARCH),x86_64)
+TARGET := x86_64-unknown-uefi
+KERNEL_TARGET := x86_64-unknown-none
+EFI_BOOT_NAME := BOOTX64.EFI
+else ifeq ($(ARCH),aarch64)
+TARGET := aarch64-unknown-uefi
+KERNEL_TARGET := aarch64-unknown-none-softfloat
+EFI_BOOT_NAME := BOOTAA64.EFI
+else
+$(error Unsupported ARCH=$(ARCH); use x86_64 or aarch64)
+endif
+
 EFI_SOURCE := target/$(TARGET)/$(PROFILE)/ginux-boot.efi
 ESP_DIR := build/esp
-EFI_DESTINATION := $(ESP_DIR)/EFI/BOOT/BOOTX64.EFI
+EFI_DESTINATION := $(ESP_DIR)/EFI/BOOT/$(EFI_BOOT_NAME)
 LINUX_PROBE := build/linux-probe.elf
 LINUX_DYNAMIC_DIR := build/linux-dynamic
-VOLUME_SERVICE := target/x86_64-unknown-none/$(PROFILE)/ginux-volume-service-runtime
-CONTROLLER_RUNTIME := target/x86_64-unknown-none/$(PROFILE)/ginux-controller-runtime
-NETWORK_SERVICE := target/x86_64-unknown-none/$(PROFILE)/ginux-network-service-runtime
-PROTOCOL_SERVICE := target/x86_64-unknown-none/$(PROFILE)/ginux-protocol-service-runtime
-GRAPHICS_SERVICE := target/x86_64-unknown-none/$(PROFILE)/ginux-graphics-service-runtime
+VOLUME_SERVICE := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-volume-service-runtime
+CONTROLLER_RUNTIME := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-controller-runtime
+NETWORK_SERVICE := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-network-service-runtime
+PROTOCOL_SERVICE := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-protocol-service-runtime
+GRAPHICS_SERVICE := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-graphics-service-runtime
 INITRAMFS := build/initramfs-v0.cpio
 SYSTEM_PROFILE := profiles/minimal-system-v0/profile.tsv
 
 .DEFAULT_GOAL := help
 
-.PHONY: help doctor manifest system-image test-alpine test-rocky-shell test-rocky-dnf test-multi-domain test-linux-abi test-linux-runtime test-storage test-oci-cache test-smp test-rocky-smp-futex test-rocky-smp-shared-page test-rocky-smp-thread-context probe-rocky-systemd test-rocky-systemd test-rocky-detached test-domain-responsiveness test-controller-graphics-runtime test-controller-display-input test-native-display-protocol test-controller-seat-leases test-native-windowing test-native-windowing-screenshots test-graphical-controller test-controller-console test-domain-display-bridge test-linux-wayland-domain test-domain-desktop-experience test-controller-desktop-recovery test-controller-desktop-stress test-controller-desktop-visible test-controller-desktop-latency test-controller-desktop-all test-controller-desktop-performance run-gui observe-boot benchmark-rocky-systemd benchmark-prepare-linux benchmark-prepare-ginux benchmark-linux-comparison benchmark-ginux-boot benchmark-boot-comparison benchmark-ginux-sysbench benchmark-compare benchmark-topology-matrix benchmark-topology-compare profile-rocky-systemd rocky-image rocky-image-check linux-probe controller-runtime network-service protocol-service graphics-service volume-service abi-conformance architecture-check linux-compat-check build build-verification build-linux-profile stack-symbols check-stack-symbols run reset-storage test test-qemu-smoke test-efi-load-above-4g test-c1 test-c2 fmt gate clean
+.PHONY: help doctor manifest system-image test-aarch64-smoke test-alpine test-rocky-shell test-rocky-dnf test-multi-domain test-linux-abi test-linux-runtime test-storage test-oci-cache test-smp test-rocky-smp-futex test-rocky-smp-shared-page test-rocky-smp-thread-context probe-rocky-systemd test-rocky-systemd test-rocky-detached test-domain-responsiveness test-controller-graphics-runtime test-controller-display-input test-native-display-protocol test-controller-seat-leases test-native-windowing test-native-windowing-screenshots test-graphical-controller test-controller-console test-domain-display-bridge test-linux-wayland-domain test-domain-desktop-experience test-controller-desktop-recovery test-controller-desktop-stress test-controller-desktop-visible test-controller-desktop-latency test-controller-desktop-all test-controller-desktop-performance run-gui observe-boot benchmark-rocky-systemd benchmark-prepare-linux benchmark-prepare-ginux benchmark-linux-comparison benchmark-ginux-boot benchmark-boot-comparison benchmark-ginux-sysbench benchmark-compare benchmark-topology-matrix benchmark-topology-compare profile-rocky-systemd rocky-image rocky-image-check linux-probe controller-runtime network-service protocol-service graphics-service volume-service abi-conformance architecture-check linux-compat-check build build-verification build-linux-profile stack-symbols check-stack-symbols run reset-storage test test-qemu-smoke test-efi-load-above-4g test-c1 test-c2 fmt gate clean
 
 help:
 	@echo "Ginux development targets"
 	@echo
 	@echo "  make doctor  Check the local development prerequisites"
+	@echo "  make ARCH=aarch64 build  Build the AArch64 UEFI image (scaffold)"
+	@echo "  make ARCH=aarch64 run    Boot AArch64 image in QEMU virt"
+	@echo "  make test-aarch64-smoke  Build+boot AArch64 and check serial markers"
 	@echo "  make manifest Regenerate the signed development boot inputs"
 	@echo "  make system-image Build the pinned minimal system-container candidate"
 	@echo "  make test-alpine Download Alpine at runtime and verify its real shell in QEMU"
@@ -116,27 +132,27 @@ linux-probe:
 	@echo "Built $(LINUX_PROBE) and $(LINUX_DYNAMIC_DIR)"
 
 volume-service:
-	@cargo build --package ginux-volume-service-runtime --target x86_64-unknown-none $(CARGO_PROFILE_FLAG)
+	@cargo build --package ginux-volume-service-runtime --target  $(CARGO_PROFILE_FLAG)
 	@test -f "$(VOLUME_SERVICE)"
 	@echo "Built $(VOLUME_SERVICE)"
 
 controller-runtime:
-	@cargo build --package ginux-controller-runtime --target x86_64-unknown-none $(CARGO_PROFILE_FLAG)
+	@cargo build --package ginux-controller-runtime --target  $(CARGO_PROFILE_FLAG)
 	@test -f "$(CONTROLLER_RUNTIME)"
 	@echo "Built $(CONTROLLER_RUNTIME)"
 
 network-service:
-	@cargo build --package ginux-network-service-runtime --target x86_64-unknown-none $(CARGO_PROFILE_FLAG)
+	@cargo build --package ginux-network-service-runtime --target  $(CARGO_PROFILE_FLAG)
 	@test -f "$(NETWORK_SERVICE)"
 	@echo "Built $(NETWORK_SERVICE)"
 
 protocol-service:
-	@cargo build --package ginux-protocol-service-runtime --target x86_64-unknown-none $(CARGO_PROFILE_FLAG)
+	@cargo build --package ginux-protocol-service-runtime --target  $(CARGO_PROFILE_FLAG)
 	@test -f "$(PROTOCOL_SERVICE)"
 	@echo "Built $(PROTOCOL_SERVICE)"
 
 graphics-service:
-	@cargo build --package ginux-graphics-service-runtime --target x86_64-unknown-none $(CARGO_PROFILE_FLAG)
+	@cargo build --package ginux-graphics-service-runtime --target  $(CARGO_PROFILE_FLAG)
 	@test -f "$(GRAPHICS_SERVICE)"
 	@echo "Built $(GRAPHICS_SERVICE)"
 
@@ -238,7 +254,11 @@ profile-rocky-systemd: build-linux-profile
 	@GINUX_REQUIRE_OCI_CACHE_HIT=1 tests/qemu/rocky-systemd.sh
 
 run: build
+ifeq ($(ARCH),aarch64)
+	@tools/qemu/run-aarch64.sh
+else
 	@tools/qemu/run.sh
+endif
 
 reset-storage:
 	@rm -f build/qemu/volume.raw
@@ -387,7 +407,7 @@ check: manifest architecture-check linux-compat-check
 	@$(MAKE) check-file-lock
 	@$(MAKE) check-scheduler
 	@cargo clippy --package ginux-boot --target $(TARGET) -- -D warnings
-	@cargo clippy --package ginux-kernel --target x86_64-unknown-none -- -D warnings
+	@cargo clippy --package ginux-kernel --target  -- -D warnings
 	@cargo clippy --package ginux-native-abi -- -D warnings
 	@cargo test --package ginux-native-abi
 	@cargo clippy --package ginux-kernel-policy -- -D warnings
@@ -403,17 +423,17 @@ check: manifest architecture-check linux-compat-check
 	@cargo test --package ginux-image-store
 	@cargo clippy --package ginux-runtime-memory -- -D warnings
 	@cargo test --package ginux-runtime-memory
-	@cargo clippy --package ginux-controller-runtime --target x86_64-unknown-none -- -D warnings
+	@cargo clippy --package ginux-controller-runtime --target  -- -D warnings
 	@cargo clippy --package ginux-protocol-state -- -D warnings
 	@cargo test --package ginux-protocol-state
 	@cargo clippy --package ginux-volume-format -- -D warnings
 	@cargo test --package ginux-volume-format
 	@cargo clippy --package ginux-volume-service -- -D warnings
 	@cargo test --package ginux-volume-service
-	@cargo clippy --package ginux-network-service-runtime --target x86_64-unknown-none -- -D warnings
-	@cargo clippy --package ginux-protocol-service-runtime --target x86_64-unknown-none -- -D warnings
-	@cargo clippy --package ginux-graphics-service-runtime --target x86_64-unknown-none -- -D warnings
-	@cargo clippy --package ginux-volume-service-runtime --target x86_64-unknown-none -- -D warnings
+	@cargo clippy --package ginux-network-service-runtime --target  -- -D warnings
+	@cargo clippy --package ginux-protocol-service-runtime --target  -- -D warnings
+	@cargo clippy --package ginux-graphics-service-runtime --target  -- -D warnings
+	@cargo clippy --package ginux-volume-service-runtime --target  -- -D warnings
 	@cargo clippy --package ginux-manifest-tool -- -D warnings
 
 fmt: manifest
@@ -432,3 +452,8 @@ clean:
 	@cargo clean
 	@rm -rf build
 	@echo "Removed generated build artifacts"
+
+
+test-aarch64-smoke:
+	@$(MAKE) ARCH=aarch64 build
+	@tests/qemu/aarch64-smoke.sh

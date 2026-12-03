@@ -234,7 +234,7 @@ fn valid_framebuffer(info: FramebufferInfo) -> bool {
         && info
             .base
             .checked_add(info.size as u64)
-            .is_some_and(|end| end <= crate::arch::x86_64::paging::INITIAL_IDENTITY_LIMIT as u64)
+            .is_some_and(|end| end <= crate::arch::current::paging::INITIAL_IDENTITY_LIMIT as u64)
 }
 
 fn write_pixel(info: FramebufferInfo, request: &NativeDisplayRequestV0) -> bool {
@@ -258,8 +258,8 @@ fn write_pixel(info: FramebufferInfo, request: &NativeDisplayRequestV0) -> bool 
         return false;
     };
     let color = native_color(info.format, request.color);
-    crate::arch::x86_64::pci::write_mmio_u32(address as usize, color);
-    crate::arch::x86_64::pci::read_mmio_u32(address as usize) == color
+    crate::arch::current::pci::write_mmio_u32(address as usize, color);
+    crate::arch::current::pci::read_mmio_u32(address as usize) == color
 }
 
 fn fill_rect(info: FramebufferInfo, request: &NativeDisplayRequestV0) -> bool {
@@ -280,7 +280,7 @@ fn fill_rect(info: FramebufferInfo, request: &NativeDisplayRequestV0) -> bool {
             if offset + BYTES_PER_PIXEL > info.size {
                 return false;
             }
-            crate::arch::x86_64::pci::write_mmio_u32(info.base as usize + offset, color);
+            crate::arch::current::pci::write_mmio_u32(info.base as usize + offset, color);
         }
     }
     true
@@ -289,7 +289,7 @@ fn fill_rect(info: FramebufferInfo, request: &NativeDisplayRequestV0) -> bool {
 fn clear(info: FramebufferInfo, color: u32) {
     let color = native_color(info.format, color);
     for pixel in 0..(info.stride as usize * info.height as usize) {
-        crate::arch::x86_64::pci::write_mmio_u32(
+        crate::arch::current::pci::write_mmio_u32(
             info.base as usize + pixel * BYTES_PER_PIXEL,
             color,
         );
@@ -544,6 +544,7 @@ fn set1_ascii(code: u8, shift: bool) -> Option<u8> {
     })
 }
 
+#[cfg(target_arch = "x86_64")]
 fn in_u8(port: u16) -> u8 {
     let value: u8;
     // SAFETY: this private device boundary is called only for the legacy PS/2
@@ -554,6 +555,7 @@ fn in_u8(port: u16) -> u8 {
     value
 }
 
+#[cfg(target_arch = "x86_64")]
 fn out_u8(port: u16, value: u8) {
     // SAFETY: callers use only the PS/2 controller's command and data ports
     // with protocol bytes bounded by the initialization sequence above.
@@ -561,6 +563,12 @@ fn out_u8(port: u16, value: u8) {
         asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack, preserves_flags));
     }
 }
+
+#[cfg(target_arch = "aarch64")]
+fn in_u8(_port: u16) -> u8 { 0 }
+
+#[cfg(target_arch = "aarch64")]
+fn out_u8(_port: u16, _value: u8) {}
 
 pub(crate) fn verify_contract() -> bool {
     let info = DEVICES.lock().framebuffer;
