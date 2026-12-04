@@ -1913,9 +1913,8 @@ unsafe extern "C" fn a64_thread1() -> ! { loop { core::hint::spin_loop(); } }
 #[cfg(target_arch = "aarch64")]
 pub(crate) fn aarch64_start_preempt_demo() {
     unsafe {
-        let sp0 = core::ptr::addr_of!(A64_STACK0) as u64 + 4096 - 16;
         let sp1 = core::ptr::addr_of!(A64_STACK1) as u64 + 4096 - 16;
-        A64_CTX[0] = Aarch64ThreadCtx { regs: [0;31], sp: sp0, elr: a64_thread0 as usize as u64, spsr: 0x5, active: true };
+        A64_CTX[0] = Aarch64ThreadCtx { regs: [0;31], sp: 0, elr: 0, spsr: 0, active: true }; // captured on first preempt
         A64_CTX[1] = Aarch64ThreadCtx { regs: [0;31], sp: sp1, elr: a64_thread1 as usize as u64, spsr: 0x5, active: true };
         A64_CUR = 0;
         A64_TICKS = [0,0];
