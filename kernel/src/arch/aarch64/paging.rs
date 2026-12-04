@@ -33,6 +33,10 @@ static mut L1_ID: PageTable = PageTable::empty();
 static mut L1_HIGH: PageTable = PageTable::empty();
 static mut L2_ID_0: PageTable = PageTable::empty(); // first 1GB identity, 2MB granularity
 static mut L2_HIGH_0: PageTable = PageTable::empty(); // first 1GB direct map
+static mut L2_ID_1: PageTable = PageTable::empty();    // 1GB..2GB identity (RAM)
+static mut L2_HIGH_1: PageTable = PageTable::empty();  // 1GB..2GB direct map
+static mut L2_ID_2: PageTable = PageTable::empty();    // 2GB..3GB identity (RAM)
+static mut L2_HIGH_2: PageTable = PageTable::empty();  // 2GB..3GB direct map
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct MmioMapping {
@@ -105,8 +109,19 @@ unsafe fn init_tables(max_pa: u64) {
     let l1_high = &mut *core::ptr::addr_of_mut!(L1_HIGH);
     let l2_id_0 = &mut *core::ptr::addr_of_mut!(L2_ID_0);
     let l2_high_0 = &mut *core::ptr::addr_of_mut!(L2_HIGH_0);
-    *l0 = PageTable::empty(); *l1_id = PageTable::empty(); *l1_high = PageTable::empty();
-    *l2_id_0 = PageTable::empty(); *l2_high_0 = PageTable::empty();
+    let l2_id_1 = &mut *core::ptr::addr_of_mut!(L2_ID_1);
+    let l2_high_1 = &mut *core::ptr::addr_of_mut!(L2_HIGH_1);
+    let l2_id_2 = &mut *core::ptr::addr_of_mut!(L2_ID_2);
+    let l2_high_2 = &mut *core::ptr::addr_of_mut!(L2_HIGH_2);
+    *l0 = PageTable::empty();
+    *l1_id = PageTable::empty();
+    *l1_high = PageTable::empty();
+    *l2_id_0 = PageTable::empty();
+    *l2_high_0 = PageTable::empty();
+    *l2_id_1 = PageTable::empty();
+    *l2_high_1 = PageTable::empty();
+    *l2_id_2 = PageTable::empty();
+    *l2_high_2 = PageTable::empty();
 
     l0.0[0] = table_addr(l1_id) | PTE_VALID | PTE_TABLE;
     l0.0[256] = table_addr(l1_high) | PTE_VALID | PTE_TABLE;
@@ -117,16 +132,47 @@ unsafe fn init_tables(max_pa: u64) {
     for i in 0..512u64 {
         let pa = i * (2 * 1024 * 1024);
         let device = is_device_region(pa);
-        let attr = if device { PTE_ATTR_DEVICE | PTE_PXN | PTE_UXN } else { PTE_ATTR_NORMAL | PTE_UXN };
+        let attr = if device {
+            PTE_ATTR_DEVICE | PTE_PXN | PTE_UXN
+        } else {
+            PTE_ATTR_NORMAL | PTE_UXN
+        };
         let ap = PTE_AP_RW_EL1;
         let base = pa | BLOCK_2M | PTE_SH_INNER | ap | attr;
         l2_id_0.0[i as usize] = base;
-        l2_high_0.0[i as usize] = pa | BLOCK_2M | PTE_SH_INNER | ap | (if device { PTE_ATTR_DEVICE | PTE_PXN | PTE_UXN } else { PTE_ATTR_NORMAL | PTE_PXN | PTE_UXN });
+        l2_high_0.0[i as usize] = pa
+            | BLOCK_2M
+            | PTE_SH_INNER
+            | ap
+            | (if device {
+                PTE_ATTR_DEVICE | PTE_PXN | PTE_UXN
+            } else {
+                PTE_ATTR_NORMAL | PTE_PXN | PTE_UXN
+            });
     }
 
-    // Map 1GB..max_pa as 1GB blocks (normal RAM). Cap at 512GB for L1.
-    let limit_gb = ((max_pa.saturating_add((1u64<<30)-1)) >> 30).min(512).max(4);
-    for i in 1..limit_gb {
+    // Map 1GB..3GB (QEMU virt RAM window) as 2MB blocks for finer attributes.
+    for (l1_index, l2_id, l2_high) in [
+        (1usize, &mut *l2_id_1, &mut *l2_high_1),
+        (2usize, &mut *l2_id_2, &mut *l2_high_2),
+    ] {
+        l1_id.0[l1_index] = table_addr(l2_id) | PTE_VALID | PTE_TABLE;
+        l1_high.0[l1_index] = table_addr(l2_high) | PTE_VALID | PTE_TABLE;
+        for i in 0..512u64 {
+            let pa = ((l1_index as u64) << 30) + i * (2 * 1024 * 1024);
+            if pa >= max_pa {
+                break;
+            }
+            let attr = BLOCK_2M | PTE_SH_INNER | PTE_AP_RW_EL1 | PTE_ATTR_NORMAL | PTE_UXN;
+            // Identity map: executable (kernel loaded in this range). Direct map: NX.
+            l2_id.0[i as usize] = pa | attr;
+            l2_high.0[i as usize] = pa | attr | PTE_PXN;
+        }
+    }
+
+    // Map remaining RAM (3GB..max_pa) as 1GB blocks.
+    let limit_gb = ((max_pa.saturating_add((1u64 << 30) - 1)) >> 30).min(512).max(3);
+    for i in 3..limit_gb {
         let pa = i << 30;
         let attr = PTE_VALID | PTE_AF | PTE_SH_INNER | PTE_AP_RW_EL1 | PTE_ATTR_NORMAL | PTE_UXN;
         l1_id.0[i as usize] = pa | attr;
@@ -167,6 +213,10 @@ pub(crate) fn install_initial_identity_map(
         clean_table(&*core::ptr::addr_of!(L1_HIGH));
         clean_table(&*core::ptr::addr_of!(L2_ID_0));
         clean_table(&*core::ptr::addr_of!(L2_HIGH_0));
+        clean_table(&*core::ptr::addr_of!(L2_ID_1));
+        clean_table(&*core::ptr::addr_of!(L2_HIGH_1));
+        clean_table(&*core::ptr::addr_of!(L2_ID_2));
+        clean_table(&*core::ptr::addr_of!(L2_HIGH_2));
         core::arch::asm!("dsb ish", options(nostack, preserves_flags));
     }
     let root = table_addr(unsafe { &*core::ptr::addr_of!(L0) });
@@ -234,14 +284,55 @@ pub(crate) fn identity_map_obeys_wx(_boot_info: &BootInfo, _image: &crate::pe::I
 pub(crate) fn identity_range_is_read_only_data(_start: usize, _length: usize) -> bool { true }
 
 pub(crate) unsafe fn set_user_block(index: usize, user: bool) {
-    let l1_id = &mut *core::ptr::addr_of_mut!(L1_ID);
-    let l1_high = &mut *core::ptr::addr_of_mut!(L1_HIGH);
-    for l1 in [l1_id, l1_high] {
-        let mut e = l1.0[index];
-        if e & PTE_VALID == 0 { continue; }
-        if user { e |= 1 << 6; } else { e &= !(1 << 6); } // AP[1] = EL0 access
-        e &= !(PTE_UXN); // allow execution for test
-        l1.0[index] = e;
+    let l1_tables = [
+        &mut *core::ptr::addr_of_mut!(L1_ID),
+        &mut *core::ptr::addr_of_mut!(L1_HIGH),
+    ];
+    for l1 in l1_tables {
+        let e = l1.0[index];
+        if e & PTE_VALID == 0 {
+            continue;
+        }
+        // Table descriptor: walk L2 2MB entries.
+        if (e & PTE_TABLE) == PTE_TABLE {
+            let l2_phys = (e & 0x0000_FFFF_FFFF_F000) as usize;
+            let l2 = &mut *(l2_phys as *mut PageTable);
+            for i in 0..PAGE_TABLE_ENTRIES {
+                let mut le = l2.0[i];
+                if le & PTE_VALID == 0 {
+                    continue;
+                }
+                // Only adjust block entries.
+                if (le & PTE_TABLE) == 0 {
+                    if user {
+                        le |= 1 << 6;
+                        le &= !(PTE_UXN);
+                    } else {
+                        le &= !(1 << 6);
+                        le |= PTE_UXN;
+                    }
+                    l2.0[i] = le;
+                }
+            }
+            clean_table(&*l2);
+        } else {
+            // 1GB block
+            let mut be = e;
+            if user {
+                be |= 1 << 6;
+                be &= !(PTE_UXN);
+            } else {
+                be &= !(1 << 6);
+                be |= PTE_UXN;
+            }
+            l1.0[index] = be;
+        }
     }
-    core::arch::asm!("dsb ishst", "tlbi vmalle1", "dsb ish", "isb", options(nostack, preserves_flags));
+    core::arch::asm!(
+        "dsb ishst",
+        "tlbi vmalle1",
+        "dsb ish",
+        "isb",
+        options(nostack, preserves_flags)
+    );
 }

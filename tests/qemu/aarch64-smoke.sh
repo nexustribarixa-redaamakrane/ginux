@@ -42,6 +42,8 @@ check_log() {
   grep -q "ginux: aarch64 MMU/paging initialized" "$log"
   grep -q "ginux: aarch64 GIC initialized version=$gicver" "$log"
   grep -q "ginux: aarch64 timer IRQ observed" "$log"
+  grep -q "ginux: aarch64 virtio-mmio slot=" "$log"
+  grep -q "ginux: aarch64 virtio-mmio devices=" "$log"
   grep -q "ginux: aarch64 SMP online=2" "$log"
   grep -q "AArch64 SVC OK" "$log"
   grep -q "ginux: aarch64 userspace SVC test exit=0" "$log"
@@ -63,6 +65,7 @@ run_case() {
     -drive if=pflash,format=raw,readonly=on,file="$AAVMF_CODE" \
     -drive if=pflash,format=raw,file="$VARS" \
     -drive if=virtio,format=raw,file=fat:rw:"$ESP_DIR" \
+    -device virtio-rng-device \
     >/dev/null 2>&1 || true
   check_log "$log" "$gicver"
   echo "aarch64 smoke gicv${gicver}: PASS"

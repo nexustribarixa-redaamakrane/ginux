@@ -311,6 +311,22 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         serial_write("ginux: aarch64 timer IRQ not observed\r\n");
     }
 
+    let virtio_mmio = arch::current::pci::probe_virtio_mmio();
+    {
+        let mut buf = [0u8; 64];
+        let prefix = b"ginux: aarch64 virtio-mmio devices=";
+        buf[..prefix.len()].copy_from_slice(prefix);
+        let mut n = virtio_mmio as u64;
+        let mut digits = [0u8; 20];
+        let mut c = digits.len();
+        if n == 0 { c -= 1; digits[c] = b'0'; }
+        while n != 0 { c -= 1; digits[c] = b'0' + (n % 10) as u8; n /= 10; }
+        let mut pos = prefix.len();
+        buf[pos..pos + (digits.len()-c)].copy_from_slice(&digits[c..]); pos += digits.len()-c;
+        buf[pos..pos+2].copy_from_slice(b"\r\n"); pos += 2;
+        serial_write_bytes(&buf[..pos]);
+    }
+
     // Best-effort SMP bring-up on QEMU virt.
     arch::current::smp::start_application_processors(
         arch::current::acpi::PlatformInfo {
@@ -328,9 +344,20 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
             physical_base: 0,
         },
     );
-    serial_write("ginux: aarch64 SMP online=");
-    serial_write_u64(arch::current::smp::online_count() as u64);
-    serial_write("\r\n");
+    {
+        let mut buf = [0u8; 64];
+        let prefix = b"ginux: aarch64 SMP online=";
+        buf[..prefix.len()].copy_from_slice(prefix);
+        let mut n = arch::current::smp::online_count() as u64;
+        let mut digits = [0u8; 20];
+        let mut c = digits.len();
+        if n == 0 { c -= 1; digits[c] = b'0'; }
+        while n != 0 { c -= 1; digits[c] = b'0' + (n % 10) as u8; n /= 10; }
+        let mut pos = prefix.len();
+        buf[pos..pos + (digits.len()-c)].copy_from_slice(&digits[c..]); pos += digits.len()-c;
+        buf[pos..pos+2].copy_from_slice(b"\r\n"); pos += 2;
+        serial_write_bytes(&buf[..pos]);
+    }
 
     // Minimal EL0 SVC test: write via SYS_WRITE, exit via SYS_EXIT.
     {
@@ -367,9 +394,20 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         }
         let ret = arch::current::cpu::architecture::enter_el0_test(code_addr as u64, user_sp);
         unsafe { arch::current::paging::set_user_block(1, false); }
-        serial_write("ginux: aarch64 userspace SVC test exit=");
-        serial_write_u64(ret);
-        serial_write("\r\n");
+        {
+            let mut buf = [0u8; 80];
+            let prefix = b"ginux: aarch64 userspace SVC test exit=";
+            buf[..prefix.len()].copy_from_slice(prefix);
+            let mut n = ret;
+            let mut digits = [0u8; 20];
+            let mut c = digits.len();
+            if n == 0 { c -= 1; digits[c] = b'0'; }
+            while n != 0 { c -= 1; digits[c] = b'0' + (n % 10) as u8; n /= 10; }
+            let mut pos = prefix.len();
+            buf[pos..pos + (digits.len()-c)].copy_from_slice(&digits[c..]); pos += digits.len()-c;
+            buf[pos..pos+2].copy_from_slice(b"\r\n"); pos += 2;
+            serial_write_bytes(&buf[..pos]);
+        }
     }
 
     serial_write("ginux: aarch64 bring-up reached idle loop\r\n");
@@ -5697,7 +5735,7 @@ pub(crate) fn serial_write_u64(mut value: u64) {
     let mut cursor = digits.len();
 
     if value == 0 {
-        serial_write("0");
+        serial_write_bytes(b"0");
         return;
     }
 
@@ -5707,13 +5745,7 @@ pub(crate) fn serial_write_u64(mut value: u64) {
         value /= 10;
     }
 
-    for digit in &digits[cursor..] {
-        // The array contains only ASCII decimal digits.
-        let text = [*digit];
-        if let Ok(text) = core::str::from_utf8(&text) {
-            serial_write(text);
-        }
-    }
+    serial_write_bytes(&digits[cursor..]);
 }
 
 #[cfg(target_arch = "x86_64")]

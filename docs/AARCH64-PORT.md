@@ -23,9 +23,10 @@ Linux-style strategy of keeping architecture-specific code under
   SP_EL1, ELR_EL2). AAVMF EL1 entry path remains supported.
 - **Exceptions/IRQs**: VBAR_EL1 vector table installed; sync/IRQ handlers active.
 - **MMU/paging**: TTBR0/TTBR1 identity+direct-map scheme, MAIR/TCR configured,
-  2MB L2 blocks for first 1GB, 1GB blocks above 1GB. MMU enabled with caches.
-  Mapping policy is still coarse; W^X hardening and full UEFI memory-attribute
-  enforcement are incomplete.
+  2MB L2 blocks for the first 1GB and for 1GB-3GB RAM window, 1GB blocks above
+  3GB. Direct-map (TTBR1/high alias) is NX; identity RAM mapping remains
+  executable where kernel runs. Full W^X split and UEFI memory-attribute
+  enforcement remain incomplete.
 - **GICv2/GICv3**: distributor/CPU interface (v2) and redistributor/system
   registers (v3) initialized. Per-CPU redistributor stride 0x20000 used for
   SGI/PPI on GICv3. GICv3 runtime validated in QEMU smoke. **ITS is not
@@ -50,7 +51,9 @@ Linux-style strategy of keeping architecture-specific code under
   enforced, UEFI memory-type attributes not fully enforced.
 - **AArch64 Linux ABI/userspace incomplete**: only basic SVC stubs; no full
   process loader/runtime validation.
-- **Virtio-mmio/PCI end-to-end wiring not validated** on aarch64.
+- **Virtio-mmio/PCI end-to-end wiring partially validated**: virtio-mmio MMIO
+  slot probe detects QEMU virt virtio-mmio devices in smoke; full virtio
+  driver/PCIe MSI-X end-to-end I/O path is not implemented.
 - **x86-named compatibility modules** (`apic`, some PCI assumptions) still exist.
 
 ## Layout

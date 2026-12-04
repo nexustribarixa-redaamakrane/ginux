@@ -229,3 +229,34 @@ pub(crate) fn network_service_icmp_exchange_is_complete(_dma_physical: u64, _dma
 pub(crate) fn network_service_transmit_is_complete(_dma_physical: u64, _dma_virtual: usize) -> bool { false }
 pub(crate) fn prepare_network_for_isolated_service(_device: VirtioNetworkDevice, _common_mapping: MmioMapping) -> bool { false }
 pub(crate) fn queue_zero_notification_register(_device: VirtioBlockDevice, _mapping: MmioMapping) -> Option<u64> { None }
+
+pub(crate) fn probe_virtio_mmio() -> usize {
+    const BASE: usize = 0x0a00_0000;
+    const STRIDE: usize = 0x200;
+    const SLOTS: usize = 32;
+    let mut found = 0usize;
+    for i in 0..SLOTS {
+        let base = BASE + i * STRIDE;
+        let magic = unsafe { core::ptr::read_volatile((base + 0x000) as *const u32) };
+        if magic != 0x7472_6976 {
+            continue;
+        }
+        let version = unsafe { core::ptr::read_volatile((base + 0x004) as *const u32) };
+        let device_id = unsafe { core::ptr::read_volatile((base + 0x008) as *const u32) };
+        let vendor_id = unsafe { core::ptr::read_volatile((base + 0x00c) as *const u32) };
+        if device_id == 0 {
+            continue;
+        }
+        found += 1;
+        crate::serial_write("ginux: aarch64 virtio-mmio slot=");
+        crate::serial_write_u64(i as u64);
+        crate::serial_write(" version=");
+        crate::serial_write_u64(version as u64);
+        crate::serial_write(" device=");
+        crate::serial_write_u64(device_id as u64);
+        crate::serial_write(" vendor=");
+        crate::serial_write_u64(vendor_id as u64);
+        crate::serial_write("\r\n");
+    }
+    found
+}
