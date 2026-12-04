@@ -103,7 +103,45 @@ fn is_device_region(pa: u64) -> bool {
     pa < 0x4000_0000
 }
 
-unsafe fn init_tables(max_pa: u64, image_base: u64, image_size: u64) {
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct UefiMemDesc {
+    ty: u32,
+    _pad: u32,
+    phys_start: u64,
+    virt_start: u64,
+    page_count: u64,
+    attr: u64,
+}
+
+unsafe fn uefi_region_attrs(boot_info: &BootInfo, pa_start: u64, pa_end: u64) -> (bool /*normal*/, bool /*xp*/) {
+    if boot_info.memory_map.is_null() || boot_info.memory_map_size == 0 || boot_info.memory_descriptor_size < core::mem::size_of::<UefiMemDesc>() {
+        return (!is_device_region(pa_start), is_device_region(pa_start));
+    }
+    let count = boot_info.memory_map_size / boot_info.memory_descriptor_size;
+    let mut saw = false;
+    let mut normal = true;
+    let mut xp = true;
+    for i in 0..count {
+        let p = boot_info.memory_map.add(i * boot_info.memory_descriptor_size) as *const UefiMemDesc;
+        let d = core::ptr::read_unaligned(p);
+        let start = d.phys_start;
+        let end = start.saturating_add(d.page_count.saturating_mul(4096));
+        if end <= pa_start || start >= pa_end { continue; }
+        saw = true;
+        // UEFI memory types: 0 reserved, 1 loader code,2 loader data,3 boot code,4 boot data,5 runtime code,6 runtime data,7 conventional, ... 10 ACPI reclaim, 11 ACPI NVS, 12 MMIO, 13 MMIO port space, 14 pal code
+        let ty = d.ty;
+        let is_mmio = ty == 11 || ty == 12 || ty == 13 || ty == 0;
+        if is_mmio { normal = false; }
+        // EFI_MEMORY_XP = 0x4000_0000_0000_0000
+        let has_xp = (d.attr & 0x4000_0000_0000_0000u64) != 0;
+        if !has_xp { xp = false; }
+    }
+    if !saw { return (!is_device_region(pa_start), is_device_region(pa_start)); }
+    (normal, xp)
+}
+
+unsafe fn init_tables(max_pa: u64, image_base: u64, image_size: u64, boot_info: &BootInfo) {
     let image_start = image_base & !((2 * 1024 * 1024) - 1);
     let image_end = (image_base.saturating_add(image_size).saturating_add((2 * 1024 * 1024) - 1)) & !((2 * 1024 * 1024) - 1);
     let l0 = &mut *core::ptr::addr_of_mut!(L0);
@@ -162,19 +200,21 @@ unsafe fn init_tables(max_pa: u64, image_base: u64, image_size: u64) {
         l1_high.0[l1_index] = table_addr(l2_high) | PTE_VALID | PTE_TABLE;
         for i in 0..512u64 {
             let pa = ((l1_index as u64) << 30) + i * (2 * 1024 * 1024);
-            if pa >= max_pa {
-                break;
-            }
+            if pa >= max_pa { break; }
+            let pa_end = pa + (2 * 1024 * 1024);
+            let (normal, xp) = uefi_region_attrs(boot_info, pa, pa_end);
             let in_image = pa >= image_start && pa < image_end;
-            // W^X: image pages executable (no PXN) but still RW for now; non-image RAM NX.
-            let exec_attr = if in_image { 0 } else { PTE_UXN | PTE_PXN };
-            let attr = BLOCK_2M | PTE_SH_INNER | PTE_AP_RW_EL1 | PTE_ATTR_NORMAL;
-            l2_id.0[i as usize] = pa | attr | exec_attr | PTE_UXN /* EL0 NX by default */;
-            // Keep kernel image executable in identity map.
+            let attr_base = BLOCK_2M | PTE_SH_INNER | PTE_AP_RW_EL1 | if normal { PTE_ATTR_NORMAL } else { PTE_ATTR_DEVICE };
+            let mut id_attr = attr_base | PTE_UXN | PTE_PXN;
             if in_image {
-                l2_id.0[i as usize] = pa | attr; // RX-ish (no PXN/UXN restrictions for EL1), RW for bring-up
+                // Kernel image mapped executable for bring-up; non-exec if UEFI says XP and not image.
+                id_attr = attr_base; // EL1 executable, RW (bring-up)
+            } else if !xp && normal {
+                // UEFI did not mark XP: keep NX by default for safety.
+                id_attr = attr_base | PTE_UXN | PTE_PXN;
             }
-            l2_high.0[i as usize] = pa | attr | PTE_PXN | PTE_UXN;
+            l2_id.0[i as usize] = pa | id_attr;
+            l2_high.0[i as usize] = pa | attr_base | PTE_UXN | PTE_PXN;
         }
     }
 
@@ -214,7 +254,7 @@ pub(crate) fn install_initial_identity_map(
 ) -> Result<InitialMmioMappings, PagingError> {
     let max_pa = max_phys_from_bootinfo(boot_info);
     IDENTITY_LIMIT_BYTES.store(max_pa, Ordering::Release);
-    unsafe { init_tables(max_pa, boot_info.image_base as u64, boot_info.image_size as u64); }
+    unsafe { init_tables(max_pa, boot_info.image_base as u64, boot_info.image_size as u64, boot_info); }
     unsafe {
         clean_table(&*core::ptr::addr_of!(L0));
         clean_table(&*core::ptr::addr_of!(L1_ID));
