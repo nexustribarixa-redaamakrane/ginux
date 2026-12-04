@@ -336,14 +336,10 @@ unsafe fn init_its() {
     crate::serial_write_u64(cb);
     crate::serial_write("\r\n");
 
-    // MAPC: ICID=0, RDbase=cpu0, Valid=1
-    its_cmd_write(0, 0x09, 0, (1u64 << 63) | ((0u64) << 16), 0);
-    // INVALL: ICID=0
-    its_cmd_write(1, 0x0D, 0, 0, 0);
-    // SYNC: RDbase=0
-    its_cmd_write(2, 0x05, 0, 0u64 << 16, 0);
+    // SYNC: RDbase=0 (simplest command to validate queue processing)
+    its_cmd_write(0, 0x05, 0, 0u64, 0);
     core::arch::asm!("dsb ishst", options(nostack, preserves_flags));
-    its_write64(ITS, GITS_CWRITER, 96);
+    its_write64(ITS, GITS_CWRITER, 32);
     for _ in 0..2_000_000u32 {
         if (its_read64(ITS, GITS_CREADR) as u32) == 96 { break; }
         core::hint::spin_loop();
