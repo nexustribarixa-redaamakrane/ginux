@@ -1927,6 +1927,11 @@ pub(crate) fn aarch64_start_preempt_demo() {
 pub(crate) fn aarch64_preempt_ticks() -> (u64, u64) { unsafe { (A64_TICKS[0], A64_TICKS[1]) } }
 
 #[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_stop_preempt_demo() {
+    A64_RUNNING.store(false, core::sync::atomic::Ordering::Release);
+}
+
+#[cfg(target_arch = "aarch64")]
 pub(crate) fn aarch64_timer_preempt(frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame) {
     if !A64_RUNNING.load(core::sync::atomic::Ordering::Acquire) { return; }
     unsafe {

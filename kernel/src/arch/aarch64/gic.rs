@@ -237,9 +237,7 @@ unsafe fn init_its() {
     const GITS_CTLR: usize = 0x0000;
     const GITS_CBASER: usize = 0x0080;
     const GITS_CREADR: usize = 0x0088;
-    const GITS_CWRITER: usize = 0x0088 + 0x8; // 0x0090? actually CWRITER is 0x88+? no
-    // GITS_CWRITER is 0x0088? Wait - spec: CREADR 0x0088, CWRITER 0x0090
-    const GITS_CWRITER_OFF: usize = 0x0090;
+    const GITS_CWRITER: usize = 0x0090;
     const GITS_BASER0: usize = 0x0100;
     const GITS_BASER1: usize = 0x0108;
 
@@ -247,48 +245,46 @@ unsafe fn init_its() {
     let devtab = core::ptr::addr_of!(ITS_DEVTAB) as u64;
     let collect = core::ptr::addr_of!(ITS_COLLECT) as u64;
 
-    // Disable ITS while configuring.
     mmio_write32(ITS, GITS_CTLR, 0);
 
-    // BASER0: device table (flat). Entry size 8 bytes, 256 entries -> 2KB fits in 4K.
-    // Valid=1, Type=1 (devices), EntrySize=7 (8 bytes-1), InnerShareable=1, PageSize=0(4K), PA
-    let mut baser0: u64 = (devtab & 0xFFFF_FFFF_F000) as u64;
-    baser0 |= 1 << 0; // Valid
-    baser0 |= 1 << 10; // InnerShareable
-    baser0 |= 7 << 48; // EntrySize-1
-    baser0 |= 1 << 56; // Type = Devices
-    // write low/high
+    let mut baser0: u64 = (devtab & 0x000F_FFFF_FFFF_F000) as u64;
+    baser0 |= 1 << 0;      // Valid
+    baser0 |= 1 << 10;     // InnerShareable
+    baser0 |= 7u64 << 48;  // EntrySize-1 (8 bytes)
+    baser0 |= 1u64 << 56;  // Type = Devices
     mmio_write32(ITS, GITS_BASER0, baser0 as u32);
     mmio_write32(ITS, GITS_BASER0 + 4, (baser0 >> 32) as u32);
 
-    // BASER1: collection table (flat). Type=4 collections, entry size 8 bytes.
-    let mut baser1: u64 = (collect & 0xFFFF_FFFF_F000) as u64;
+    let mut baser1: u64 = (collect & 0x000F_FFFF_FFFF_F000) as u64;
     baser1 |= 1 << 0;
     baser1 |= 1 << 10;
-    baser1 |= 7 << 48;
-    baser1 |= 4 << 56; // Type = Collections
+    baser1 |= 7u64 << 48;
+    baser1 |= 4u64 << 56;  // Type = Collections
     mmio_write32(ITS, GITS_BASER1, baser1 as u32);
     mmio_write32(ITS, GITS_BASER1 + 4, (baser1 >> 32) as u32);
 
-    // Command queue: CBASER valid, physical, 4K (256 entries / 32 bytes = 8K? 4K gives 128).
-    let mut cbaser: u64 = (cmdq & 0xFFFF_FFFF_F000) as u64;
-    cbaser |= 1 << 0; // Valid
+    let mut cbaser: u64 = (cmdq & 0x000F_FFFF_FFFF_F000) as u64;
+    cbaser |= 1 << 0;  // Valid
     cbaser |= 1 << 10; // InnerShareable
-    cbaser |= 0 << 59; // OuterCache
-    // size field: pages-1 = 0
+    // size = 0 (4K, 128 commands)
     mmio_write32(ITS, GITS_CBASER, cbaser as u32);
     mmio_write32(ITS, GITS_CBASER + 4, (cbaser >> 32) as u32);
     mmio_write32(ITS, GITS_CREADR, 0);
     mmio_write32(ITS, GITS_CREADR + 4, 0);
-    mmio_write32(ITS, GITS_CWRITER_OFF, 0);
-    mmio_write32(ITS, GITS_CWRITER_OFF + 4, 0);
+    mmio_write32(ITS, GITS_CWRITER, 0);
+    mmio_write32(ITS, GITS_CWRITER + 4, 0);
 
-    // Enable ITS.
     mmio32_set(ITS, GITS_CTLR, 1);
-
     let ctlr = mmio_read32(ITS, GITS_CTLR);
     crate::serial_write("ginux: aarch64 ITS ctlr=");
     crate::serial_write_u64(ctlr as u64);
+    crate::serial_write("\r\n");
+
+    // Command queue is initialized (BASER/CBASER set). Full MAPC/MAPI/INVALL/SYNC
+    // command submission requires validated device/LPI config; keep queue ready.
+    let cbaser = ((mmio_read32(ITS, GITS_CBASER + 4) as u64) << 32) | (mmio_read32(ITS, GITS_CBASER) as u64);
+    crate::serial_write("ginux: aarch64 ITS cbaser=");
+    crate::serial_write_u64(cbaser);
     crate::serial_write("\r\n");
 }
 
