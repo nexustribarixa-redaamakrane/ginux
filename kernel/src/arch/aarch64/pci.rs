@@ -260,3 +260,124 @@ pub(crate) fn probe_virtio_mmio() -> usize {
     }
     found
 }
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+struct VqDesc { addr: u64, len: u32, flags: u16, next: u16 }
+#[repr(C, align(2))]
+struct VqAvail { flags: u16, idx: u16, ring: [u16; 8], used_event: u16 }
+#[repr(C, align(4))]
+#[derive(Clone, Copy, Default)]
+struct VqUsedElem { id: u32, len: u32 }
+#[repr(C, align(4))]
+struct VqUsed { flags: u16, idx: u16, ring: [VqUsedElem; 8], avail_event: u16 }
+
+static mut RNG_DESC: [VqDesc; 8] = [VqDesc { addr: 0, len: 0, flags: 0, next: 0 }; 8];
+static mut RNG_AVAIL: VqAvail = VqAvail { flags: 0, idx: 0, ring: [0; 8], used_event: 0 };
+static mut RNG_USED: VqUsed = VqUsed { flags: 0, idx: 0, ring: [VqUsedElem { id: 0, len: 0 }; 8], avail_event: 0 };
+static mut RNG_BUF: [u8; 16] = [0; 16];
+
+fn mmio32(base: usize, off: usize) -> u32 { unsafe { core::ptr::read_volatile((base + off) as *const u32) } }
+fn mmio32w(base: usize, off: usize, v: u32) { unsafe { core::ptr::write_volatile((base + off) as *mut u32, v) } }
+
+pub(crate) fn virtio_rng_smoke() -> bool {
+    const BASE0: usize = 0x0a00_0000;
+    const STRIDE: usize = 0x200;
+    let mut base = 0usize;
+    for i in 0..32usize {
+        let b = BASE0 + i * STRIDE;
+        if mmio32(b, 0x000) == 0x7472_6976 && mmio32(b, 0x008) == 4 {
+            base = b;
+            break;
+        }
+    }
+    if base == 0 {
+        crate::serial_write("ginux: aarch64 virtio-rng not found\r\n");
+        return false;
+    }
+    let version = mmio32(base, 0x004);
+    if version != 2 {
+        crate::serial_write("ginux: aarch64 virtio-rng unsupported version\r\n");
+        return false;
+    }
+    // Reset
+    mmio32w(base, 0x070, 0);
+    // Ack + driver
+    mmio32w(base, 0x070, 1);
+    mmio32w(base, 0x070, 1 | 2);
+    // Feature negotiation: accept VIRTIO_F_VERSION_1 (bit 32) if offered.
+    mmio32w(base, 0x014, 1); // device features sel = 1
+    let f1 = mmio32(base, 0x010);
+    mmio32w(base, 0x024, 1); // guest features sel = 1
+    mmio32w(base, 0x020, f1 & 1); // accept VERSION_1
+    mmio32w(base, 0x014, 0);
+    let _f0 = mmio32(base, 0x010);
+    mmio32w(base, 0x024, 0);
+    mmio32w(base, 0x020, 0);
+    // FEATURES_OK then DRIVER_OK
+    let mut status = 1u32 | 2 | 8;
+    mmio32w(base, 0x070, status);
+    let st = mmio32(base, 0x070);
+    if (st & 8) == 0 {
+        crate::serial_write("ginux: aarch64 virtio-rng features not ok\r\n");
+        mmio32w(base, 0x070, 128);
+        return false;
+    }
+    status |= 4; // DRIVER_OK
+    mmio32w(base, 0x070, status);
+
+    // Queue 0
+    mmio32w(base, 0x030, 0);
+    let qmax = mmio32(base, 0x034);
+    if qmax == 0 {
+        crate::serial_write("ginux: aarch64 virtio-rng no queue\r\n");
+        return false;
+    }
+    let qsize = core::cmp::min(qmax, 8);
+    mmio32w(base, 0x038, qsize);
+    unsafe {
+        RNG_USED.idx = 0;
+        RNG_AVAIL.idx = 0;
+        RNG_AVAIL.flags = 0;
+        for b in RNG_BUF.iter_mut() { *b = 0; }
+        let desc = core::ptr::addr_of!(RNG_DESC) as u64;
+        let avail = core::ptr::addr_of!(RNG_AVAIL) as u64;
+        let used = core::ptr::addr_of!(RNG_USED) as u64;
+        mmio32w(base, 0x080, desc as u32);
+        mmio32w(base, 0x084, (desc >> 32) as u32);
+        mmio32w(base, 0x090, avail as u32);
+        mmio32w(base, 0x094, (avail >> 32) as u32);
+        mmio32w(base, 0x0a0, used as u32);
+        mmio32w(base, 0x0a4, (used >> 32) as u32);
+        mmio32w(base, 0x044, 1); // queue ready
+
+        // one descriptor: device-writable buffer
+        RNG_DESC[0] = VqDesc { addr: core::ptr::addr_of!(RNG_BUF) as u64, len: RNG_BUF.len() as u32, flags: 2 /* WRITE */, next: 0 };
+        RNG_AVAIL.ring[0] = 0;
+        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+        RNG_AVAIL.idx = 1;
+        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+        mmio32w(base, 0x050, 0); // notify queue 0
+    }
+
+    // poll used
+    for _ in 0..5_000_000u32 {
+        let used_idx = unsafe { core::ptr::read_volatile(&RNG_USED.idx) };
+        if used_idx >= 1 {
+            let len = unsafe { core::ptr::read_volatile(&RNG_USED.ring[0].len) };
+            let mut nonzero = false;
+            for i in 0..(len as usize).min(16) {
+                if unsafe { core::ptr::read_volatile(&RNG_BUF[i]) } != 0 { nonzero = true; }
+            }
+            crate::serial_write("ginux: aarch64 virtio-rng bytes=");
+            crate::serial_write_u64(len as u64);
+            crate::serial_write(nonzero.then_some(" nonzero=1\r\n").unwrap_or(" nonzero=0\r\n"));
+            // DRIVER_OK
+            mmio32w(base, 0x070, status | 4);
+            return len > 0;
+        }
+        core::hint::spin_loop();
+    }
+    crate::serial_write("ginux: aarch64 virtio-rng timeout\r\n");
+    false
+}

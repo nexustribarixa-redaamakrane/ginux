@@ -46,6 +46,7 @@ exec "$QEMU" \
   -drive if=pflash,format=raw,readonly=on,file="$AAVMF_CODE" \
   -drive if=pflash,format=raw,file="$VARS" \
   -drive if=virtio,format=raw,file=fat:rw:"$ESP_DIR" \
+    -global virtio-mmio.force-legacy=false \
     -device virtio-rng-device \
   -device virtio-blk-device,drive=drive0 \
   -netdev user,id=net0 -device virtio-net-device,netdev=net0
