@@ -1884,10 +1884,68 @@ pub(crate) fn yield_runtime(
 }
 
 #[cfg(target_arch = "aarch64")]
-pub(crate) fn aarch64_timer_preempt(_frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame) {
-    // AArch64 scheduler runtime is not yet active; timer IRQ preemption hook is wired.
-    // When an aarch64 runtime is added, this should save/restore the ExceptionFrame
-    // through the scheduler run queue like x86 preempt_runtime.
+#[derive(Clone, Copy)]
+struct Aarch64ThreadCtx {
+    regs: [u64; 31],
+    sp: u64,
+    elr: u64,
+    spsr: u64,
+    active: bool,
+}
+#[cfg(target_arch = "aarch64")]
+static mut A64_CTX: [Aarch64ThreadCtx; 2] = [Aarch64ThreadCtx { regs: [0; 31], sp: 0, elr: 0, spsr: 0, active: false }; 2];
+#[cfg(target_arch = "aarch64")]
+static mut A64_CUR: usize = 0;
+#[cfg(target_arch = "aarch64")]
+static mut A64_TICKS: [u64; 2] = [0; 2];
+#[cfg(target_arch = "aarch64")]
+static A64_RUNNING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_arch = "aarch64")]
+static mut A64_STACK0: [u8; 4096] = [0; 4096];
+#[cfg(target_arch = "aarch64")]
+static mut A64_STACK1: [u8; 4096] = [0; 4096];
+#[cfg(target_arch = "aarch64")]
+unsafe extern "C" fn a64_thread0() -> ! { loop { core::hint::spin_loop(); } }
+#[cfg(target_arch = "aarch64")]
+unsafe extern "C" fn a64_thread1() -> ! { loop { core::hint::spin_loop(); } }
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_start_preempt_demo() {
+    unsafe {
+        let sp0 = core::ptr::addr_of!(A64_STACK0) as u64 + 4096 - 16;
+        let sp1 = core::ptr::addr_of!(A64_STACK1) as u64 + 4096 - 16;
+        A64_CTX[0] = Aarch64ThreadCtx { regs: [0;31], sp: sp0, elr: a64_thread0 as usize as u64, spsr: 0x5, active: true };
+        A64_CTX[1] = Aarch64ThreadCtx { regs: [0;31], sp: sp1, elr: a64_thread1 as usize as u64, spsr: 0x5, active: true };
+        A64_CUR = 0;
+        A64_TICKS = [0,0];
+        A64_RUNNING.store(true, core::sync::atomic::Ordering::Release);
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_preempt_ticks() -> (u64, u64) { unsafe { (A64_TICKS[0], A64_TICKS[1]) } }
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_timer_preempt(frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame) {
+    if !A64_RUNNING.load(core::sync::atomic::Ordering::Acquire) { return; }
+    unsafe {
+        let cur = A64_CUR;
+        A64_CTX[cur].regs = frame.regs;
+        A64_CTX[cur].sp = frame.sp;
+        A64_CTX[cur].elr = frame.elr;
+        A64_CTX[cur].spsr = frame.spsr;
+        A64_CTX[cur].active = true;
+        A64_TICKS[cur] = A64_TICKS[cur].saturating_add(1);
+        let next = (cur + 1) % 2;
+        if A64_CTX[next].active {
+            A64_CUR = next;
+            frame.regs = A64_CTX[next].regs;
+            frame.sp = A64_CTX[next].sp;
+            frame.elr = A64_CTX[next].elr;
+            frame.spsr = A64_CTX[next].spsr;
+        }
+    }
 }
 
 pub(crate) fn preempt_runtime(

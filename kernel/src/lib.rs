@@ -413,7 +413,14 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         }
     }
 
-    serial_write("ginux: aarch64 bring-up reached idle loop\r\n");
+    
+    // Controlled AArch64 preemption/context-switch self-test.
+    scheduler::aarch64_start_preempt_demo();
+    let mut frame = arch::current::cpu::architecture::ExceptionFrame { regs: [0; 31], sp: 0x1234, elr: 0x5678, spsr: 0x5, esr: 0, far: 0 };
+    scheduler::aarch64_timer_preempt(&mut frame);
+    let switched = frame.elr != 0x5678;
+    serial_write(if switched { "ginux: aarch64 preempt switch OK\r\n" } else { "ginux: aarch64 preempt switch FAIL\r\n" });
+serial_write("ginux: aarch64 bring-up reached idle loop\r\n");
     loop {
         core::hint::spin_loop();
     }
