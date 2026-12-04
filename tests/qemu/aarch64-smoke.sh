@@ -45,6 +45,7 @@ check_log() {
   grep -q "ginux: aarch64 virtio-mmio slot=" "$log"
   grep -q "ginux: aarch64 virtio-mmio devices=" "$log"
   grep -q "ginux: aarch64 virtio-rng OK" "$log"
+  grep -q "ginux: aarch64 virtio-blk status=0" "$log"
   grep -q "ginux: aarch64 SMP online=2" "$log"
   grep -q "AArch64 SVC OK" "$log"
   grep -q "ginux: aarch64 userspace SVC test exit=0" "$log"
@@ -52,6 +53,9 @@ check_log() {
   grep -q "ginux: aarch64 preempt switch OK" "$log"
   grep -q "ginux: aarch64 bring-up reached idle loop" "$log"
 }
+
+DISK="$BUILD_DIR/test-disk.img"
+python -c "open('$DISK','wb').write(bytes(1024*1024))" 2>/dev/null || true
 
 run_case() {
   local gicver="$1"
@@ -69,6 +73,8 @@ run_case() {
     -drive if=pflash,format=raw,file="$VARS" \
     -drive if=virtio,format=raw,file=fat:rw:"$ESP_DIR" \
     -global virtio-mmio.force-legacy=false \
+    -drive if=none,id=hd0,file="$DISK",format=raw \
+    -device virtio-blk-device,drive=hd0 \
     -device virtio-rng-device \
     >/dev/null 2>&1 || true
   check_log "$log" "$gicver"

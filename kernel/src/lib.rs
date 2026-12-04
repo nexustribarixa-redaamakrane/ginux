@@ -329,6 +329,10 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
     if arch::current::pci::virtio_rng_smoke() {
         serial_write("ginux: aarch64 virtio-rng OK\r\n");
     }
+    #[cfg(target_arch = "aarch64")]
+    if arch::current::pci::virtio_blk_smoke() {
+        serial_write("ginux: aarch64 virtio-blk OK\r\n");
+    }
 
     // Best-effort SMP bring-up on QEMU virt.
     arch::current::smp::start_application_processors(
