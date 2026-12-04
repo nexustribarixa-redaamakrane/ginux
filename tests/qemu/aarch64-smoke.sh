@@ -46,6 +46,7 @@ check_log() {
   grep -q "ginux: aarch64 virtio-mmio devices=" "$log"
   grep -q "ginux: aarch64 virtio-rng OK" "$log"
   grep -q "ginux: aarch64 virtio-blk status=0" "$log"
+  grep -q "ginux: aarch64 virtio-net tx used=" "$log"
   grep -q "ginux: aarch64 SMP online=2" "$log"
   grep -q "AArch64 SVC OK" "$log"
   grep -q "ginux: aarch64 userspace SVC test exit=0" "$log"
@@ -76,6 +77,7 @@ run_case() {
     -drive if=none,id=hd0,file="$DISK",format=raw \
     -device virtio-blk-device,drive=hd0 \
     -device virtio-rng-device \
+    -netdev user,id=net0 -device virtio-net-device,netdev=net0 \
     >/dev/null 2>&1 || true
   check_log "$log" "$gicver"
   echo "aarch64 smoke gicv${gicver}: PASS"
