@@ -414,6 +414,43 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
     }
 
     
+    // Minimal AArch64 ELF64 loader + user stack/runtime smoke.
+    {
+        const ELF: &[u8] = &[127,69,76,70,2,1,1,0,0,0,0,0,0,0,0,0,2,0,183,0,1,0,0,0,120,0,32,64,0,0,0,0,64,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,64,0,56,0,1,0,0,0,0,0,0,0,1,0,0,0,5,0,0,0,120,0,0,0,0,0,0,0,120,0,32,64,0,0,0,0,120,0,32,64,0,0,0,0,132,0,0,0,0,0,0,0,132,0,0,0,0,0,0,0,0,16,0,0,0,0,0,0,40,1,128,210,168,11,128,210,1,0,0,212];
+        let e_entry = u64::from_le_bytes(ELF[24..32].try_into().unwrap());
+        let e_phoff = u64::from_le_bytes(ELF[32..40].try_into().unwrap()) as usize;
+        let e_phentsize = u16::from_le_bytes(ELF[54..56].try_into().unwrap()) as usize;
+        let e_phnum = u16::from_le_bytes(ELF[56..58].try_into().unwrap()) as usize;
+        for i in 0..e_phnum {
+            let p = e_phoff + i * e_phentsize;
+            let p_type = u32::from_le_bytes(ELF[p..p+4].try_into().unwrap());
+            if p_type != 1 { continue; } // PT_LOAD
+            let p_offset = u64::from_le_bytes(ELF[p+8..p+16].try_into().unwrap()) as usize;
+            let p_vaddr = u64::from_le_bytes(ELF[p+16..p+24].try_into().unwrap()) as usize;
+            let p_filesz = u64::from_le_bytes(ELF[p+32..p+40].try_into().unwrap()) as usize;
+            let p_memsz = u64::from_le_bytes(ELF[p+40..p+48].try_into().unwrap()) as usize;
+            unsafe {
+                core::ptr::write_bytes(p_vaddr as *mut u8, 0, p_memsz);
+                core::ptr::copy_nonoverlapping(ELF.as_ptr().add(p_offset), p_vaddr as *mut u8, p_filesz);
+                let mut pa = p_vaddr & !0xFFF;
+                let end = (p_vaddr + p_memsz + 0xFFF) & !0xFFF;
+                while pa < end {
+                    core::arch::asm!("dc cvau, {}", in(reg) pa, options(nostack, preserves_flags));
+                    core::arch::asm!("ic ivau, {}", in(reg) pa, options(nostack, preserves_flags));
+                    pa += 64;
+                }
+                core::arch::asm!("dsb ish", "isb", options(nostack, preserves_flags));
+            }
+        }
+        unsafe { arch::current::paging::set_user_block(1, true); }
+        let elf_sp: u64 = 0x4000_0000 + 0x8000;
+        let ret = arch::current::cpu::architecture::enter_el0_test(e_entry, elf_sp);
+        unsafe { arch::current::paging::set_user_block(1, false); }
+        serial_write("ginux: aarch64 elf exit=");
+        serial_write_u64(ret);
+        serial_write("\r\n");
+    }
+
     // Controlled AArch64 preemption/context-switch self-test.
     unsafe { core::arch::asm!("msr daifset, #2", options(nostack, preserves_flags)); }
     scheduler::aarch64_start_preempt_demo();

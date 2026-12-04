@@ -295,31 +295,34 @@ unsafe fn init_its() {
 
     let mut baser0: u64 = (devtab & 0x0000_FFFF_FFFF_F000) as u64;
     baser0 |= 1u64 << 63;  // Valid
-    baser0 |= 3u64 << 10;  // InnerShareable
-    baser0 |= 7u64 << 53;  // InnerCache
-    baser0 |= 5u64 << 59;  // OuterCache
+    baser0 |= 1u64 << 10;  // InnerShareable
+    baser0 |= 0u64 << 53;  // InnerCache
+    baser0 |= 0u64 << 59;  // OuterCache
     baser0 |= 7u64 << 48;  // EntrySize-1 (8 bytes)
     baser0 |= 1u64 << 56;  // Type = Devices
     its_write64(ITS, GITS_BASER0, baser0);
+    for _ in 0..100000 { if (mmio_read32(ITS, GITS_CTLR) & (1<<31)) == 0 { break; } core::hint::spin_loop(); } // wait RWP clear
 
     let mut baser1: u64 = (collect & 0x0000_FFFF_FFFF_F000) as u64;
     baser1 |= 1u64 << 63;  // Valid
-    baser1 |= 3u64 << 10;
-    baser1 |= 7u64 << 53;
-    baser1 |= 5u64 << 59;
+    baser1 |= 1u64 << 10;
+    baser1 |= 0u64 << 53;
+    baser1 |= 0u64 << 59;
     baser1 |= 7u64 << 48;
     baser1 |= 4u64 << 56;  // Type = Collections
     its_write64(ITS, GITS_BASER1, baser1);
+    for _ in 0..100000 { if (mmio_read32(ITS, GITS_CTLR) & (1<<31)) == 0 { break; } core::hint::spin_loop(); }
 
     let mut cbaser: u64 = (cmdq & 0x0000_FFFF_FFFF_F000) as u64;
     cbaser |= 1u64 << 63; // Valid
-    cbaser |= 3u64 << 10; // InnerShareable
-    cbaser |= 7u64 << 53; // InnerCache
-    cbaser |= 5u64 << 59; // OuterCache
+    cbaser |= 1u64 << 10; // InnerShareable
+    cbaser |= 0u64 << 53; // InnerCache
+    cbaser |= 0u64 << 59; // OuterCache
     cbaser |= 0; // size pages-1
     its_write64(ITS, GITS_CBASER, cbaser);
     its_write64(ITS, GITS_CREADR, 0);
     its_write64(ITS, GITS_CWRITER, 0);
+    for _ in 0..100000 { if (mmio_read32(ITS, GITS_CTLR) & (1<<31)) == 0 { break; } core::hint::spin_loop(); }
 
     mmio32_set(ITS, GITS_CTLR, 1);
     let ctlr = mmio_read32(ITS, GITS_CTLR);
