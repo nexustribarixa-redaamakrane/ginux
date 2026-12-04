@@ -231,6 +231,50 @@ struct ItsPage([u8; 4096]);
 static mut ITS_CMDQ: ItsPage = ItsPage([0; 4096]);
 static mut ITS_DEVTAB: ItsPage = ItsPage([0; 4096]);
 static mut ITS_COLLECT: ItsPage = ItsPage([0; 4096]);
+static mut LPI_PROP: ItsPage = ItsPage([0; 4096]);
+static mut LPI_PEND: ItsPage = ItsPage([0; 4096]);
+
+unsafe fn its_write64(base: usize, off: usize, v: u64) {
+    mmio_write32(base, off, v as u32);
+    mmio_write32(base, off + 4, (v >> 32) as u32);
+}
+unsafe fn its_read64(base: usize, off: usize) -> u64 {
+    (mmio_read32(base, off) as u64) | ((mmio_read32(base, off + 4) as u64) << 32)
+}
+
+unsafe fn init_lpi_tables() {
+    // Configure redistributor 0 LPI tables (PROPBASER/PENDBASER) then enable LPIs.
+    let rd = GICR_BASE;
+    let prop = core::ptr::addr_of!(LPI_PROP) as u64;
+    let pend = core::ptr::addr_of!(LPI_PEND) as u64;
+    // PROPBASER: PA + InnerShareable + WBWA + IDbits=13 (14 bits => 16K IDs, but 4K page is enough for minimal)
+    let mut propbaser: u64 = prop & 0x000F_FFFF_FFFF_F000;
+    propbaser |= 0x7 << 7; // InnerCache WBWA
+    propbaser |= 1 << 10;  // InnerShareable
+    propbaser |= 13;       // IDbits (13 => 14 bits)
+    its_write64(rd, 0x0070, propbaser); // GICR_PROPBASER
+    let mut pendbaser: u64 = pend & 0x000F_FFFF_FFFF_F000;
+    pendbaser |= 0x7 << 7;
+    pendbaser |= 1 << 10;
+    its_write64(rd, 0x0078, pendbaser); // GICR_PENDBASER
+
+    // Default priority/enabled for LPI 8192
+    let lpi_cfg = core::ptr::addr_of_mut!(LPI_PROP) as *mut u8;
+    core::ptr::write_volatile(lpi_cfg.add(8192 - 8192), 0xA0 | 1); // priority + enable
+
+    // Enable LPIs: GICR_CTLR.EnableLPIs bit 0
+    let ctlr = mmio_read32(rd, GICR_CTLR);
+    mmio_write32(rd, GICR_CTLR, ctlr | 1);
+}
+
+unsafe fn its_cmd_write(idx: usize, w0: u64, w1: u64, w2: u64, w3: u64) {
+    let base = core::ptr::addr_of_mut!(ITS_CMDQ) as *mut u64;
+    let o = idx * 4;
+    core::ptr::write_volatile(base.add(o), w0);
+    core::ptr::write_volatile(base.add(o + 1), w1);
+    core::ptr::write_volatile(base.add(o + 2), w2);
+    core::ptr::write_volatile(base.add(o + 3), w3);
+}
 
 unsafe fn init_its() {
     const ITS: usize = 0x0808_0000;
@@ -245,46 +289,69 @@ unsafe fn init_its() {
     let devtab = core::ptr::addr_of!(ITS_DEVTAB) as u64;
     let collect = core::ptr::addr_of!(ITS_COLLECT) as u64;
 
+    init_lpi_tables();
+
     mmio_write32(ITS, GITS_CTLR, 0);
 
     let mut baser0: u64 = (devtab & 0x000F_FFFF_FFFF_F000) as u64;
     baser0 |= 1 << 0;      // Valid
     baser0 |= 1 << 10;     // InnerShareable
+    baser0 |= 0x7 << 59;   // OuterCache WBWA
     baser0 |= 7u64 << 48;  // EntrySize-1 (8 bytes)
+    baser0 |= 0u64 << 8;   // page size 4K
     baser0 |= 1u64 << 56;  // Type = Devices
-    mmio_write32(ITS, GITS_BASER0, baser0 as u32);
-    mmio_write32(ITS, GITS_BASER0 + 4, (baser0 >> 32) as u32);
+    its_write64(ITS, GITS_BASER0, baser0);
 
     let mut baser1: u64 = (collect & 0x000F_FFFF_FFFF_F000) as u64;
     baser1 |= 1 << 0;
     baser1 |= 1 << 10;
+    baser1 |= 0x7 << 59;
     baser1 |= 7u64 << 48;
     baser1 |= 4u64 << 56;  // Type = Collections
-    mmio_write32(ITS, GITS_BASER1, baser1 as u32);
-    mmio_write32(ITS, GITS_BASER1 + 4, (baser1 >> 32) as u32);
+    its_write64(ITS, GITS_BASER1, baser1);
 
     let mut cbaser: u64 = (cmdq & 0x000F_FFFF_FFFF_F000) as u64;
     cbaser |= 1 << 0;  // Valid
     cbaser |= 1 << 10; // InnerShareable
-    // size = 0 (4K, 128 commands)
-    mmio_write32(ITS, GITS_CBASER, cbaser as u32);
-    mmio_write32(ITS, GITS_CBASER + 4, (cbaser >> 32) as u32);
-    mmio_write32(ITS, GITS_CREADR, 0);
-    mmio_write32(ITS, GITS_CREADR + 4, 0);
-    mmio_write32(ITS, GITS_CWRITER, 0);
-    mmio_write32(ITS, GITS_CWRITER + 4, 0);
+    cbaser |= 0x7 << 59; // OuterCache WBWA
+    cbaser |= 0; // size pages-1
+    its_write64(ITS, GITS_CBASER, cbaser);
+    its_write64(ITS, GITS_CREADR, 0);
+    its_write64(ITS, GITS_CWRITER, 0);
 
     mmio32_set(ITS, GITS_CTLR, 1);
     let ctlr = mmio_read32(ITS, GITS_CTLR);
+    let b0 = its_read64(ITS, GITS_BASER0);
+    let b1 = its_read64(ITS, GITS_BASER1);
+    let cb = its_read64(ITS, GITS_CBASER);
     crate::serial_write("ginux: aarch64 ITS ctlr=");
     crate::serial_write_u64(ctlr as u64);
+    crate::serial_write(" baser0=");
+    crate::serial_write_u64(b0);
+    crate::serial_write(" baser1=");
+    crate::serial_write_u64(b1);
+    crate::serial_write(" cbaser=");
+    crate::serial_write_u64(cb);
     crate::serial_write("\r\n");
 
-    // Command queue is initialized (BASER/CBASER set). Full MAPC/MAPI/INVALL/SYNC
-    // command submission requires validated device/LPI config; keep queue ready.
-    let cbaser = ((mmio_read32(ITS, GITS_CBASER + 4) as u64) << 32) | (mmio_read32(ITS, GITS_CBASER) as u64);
-    crate::serial_write("ginux: aarch64 ITS cbaser=");
-    crate::serial_write_u64(cbaser);
+    // MAPC: ICID=0, RDbase=cpu0, Valid=1
+    its_cmd_write(0, 0x09, 0, (1u64 << 63) | ((0u64) << 16), 0);
+    // INVALL: ICID=0
+    its_cmd_write(1, 0x0D, 0, 0, 0);
+    // SYNC: RDbase=0
+    its_cmd_write(2, 0x05, 0, 0u64 << 16, 0);
+    core::arch::asm!("dsb ishst", options(nostack, preserves_flags));
+    its_write64(ITS, GITS_CWRITER, 96);
+    for _ in 0..2_000_000u32 {
+        if (its_read64(ITS, GITS_CREADR) as u32) == 96 { break; }
+        core::hint::spin_loop();
+    }
+    let creadr = its_read64(ITS, GITS_CREADR) as u32;
+    let cwriter = its_read64(ITS, GITS_CWRITER) as u32;
+    crate::serial_write("ginux: aarch64 ITS cwriter=");
+    crate::serial_write_u64(cwriter as u64);
+    crate::serial_write(" creadr=");
+    crate::serial_write_u64(creadr as u64);
     crate::serial_write("\r\n");
 }
 
