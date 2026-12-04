@@ -103,7 +103,9 @@ fn is_device_region(pa: u64) -> bool {
     pa < 0x4000_0000
 }
 
-unsafe fn init_tables(max_pa: u64) {
+unsafe fn init_tables(max_pa: u64, image_base: u64, image_size: u64) {
+    let image_start = image_base & !((2 * 1024 * 1024) - 1);
+    let image_end = (image_base.saturating_add(image_size).saturating_add((2 * 1024 * 1024) - 1)) & !((2 * 1024 * 1024) - 1);
     let l0 = &mut *core::ptr::addr_of_mut!(L0);
     let l1_id = &mut *core::ptr::addr_of_mut!(L1_ID);
     let l1_high = &mut *core::ptr::addr_of_mut!(L1_HIGH);
@@ -163,10 +165,16 @@ unsafe fn init_tables(max_pa: u64) {
             if pa >= max_pa {
                 break;
             }
-            let attr = BLOCK_2M | PTE_SH_INNER | PTE_AP_RW_EL1 | PTE_ATTR_NORMAL | PTE_UXN;
-            // Identity map: executable (kernel loaded in this range). Direct map: NX.
-            l2_id.0[i as usize] = pa | attr;
-            l2_high.0[i as usize] = pa | attr | PTE_PXN;
+            let in_image = pa >= image_start && pa < image_end;
+            // W^X: image pages executable (no PXN) but still RW for now; non-image RAM NX.
+            let exec_attr = if in_image { 0 } else { PTE_UXN | PTE_PXN };
+            let attr = BLOCK_2M | PTE_SH_INNER | PTE_AP_RW_EL1 | PTE_ATTR_NORMAL;
+            l2_id.0[i as usize] = pa | attr | exec_attr | PTE_UXN /* EL0 NX by default */;
+            // Keep kernel image executable in identity map.
+            if in_image {
+                l2_id.0[i as usize] = pa | attr; // RX-ish (no PXN/UXN restrictions for EL1), RW for bring-up
+            }
+            l2_high.0[i as usize] = pa | attr | PTE_PXN | PTE_UXN;
         }
     }
 
@@ -206,7 +214,7 @@ pub(crate) fn install_initial_identity_map(
 ) -> Result<InitialMmioMappings, PagingError> {
     let max_pa = max_phys_from_bootinfo(boot_info);
     IDENTITY_LIMIT_BYTES.store(max_pa, Ordering::Release);
-    unsafe { init_tables(max_pa); }
+    unsafe { init_tables(max_pa, boot_info.image_base as u64, boot_info.image_size as u64); }
     unsafe {
         clean_table(&*core::ptr::addr_of!(L0));
         clean_table(&*core::ptr::addr_of!(L1_ID));
