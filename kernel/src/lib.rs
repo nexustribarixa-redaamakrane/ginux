@@ -455,7 +455,7 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         serial_write("\r\n");
     }
 
-    // Controlled AArch64 preemption/context-switch self-test.
+    // Controlled AArch64 preemption/context-switch self-test (BSP-only hook also wired in timer IRQ).
     unsafe { core::arch::asm!("msr daifset, #2", options(nostack, preserves_flags)); }
     scheduler::aarch64_start_preempt_demo();
     let mut frame = arch::current::cpu::architecture::ExceptionFrame { regs: [0; 31], sp: 0x1234, elr: 0x5678, spsr: 0x5, esr: 0, far: 0 };

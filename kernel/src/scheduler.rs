@@ -1941,6 +1941,10 @@ pub(crate) fn aarch64_stop_preempt_demo() {
 #[cfg(target_arch = "aarch64")]
 pub(crate) fn aarch64_timer_preempt(frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame) {
     if !A64_RUNNING.load(core::sync::atomic::Ordering::Acquire) { return; }
+    // BSP-only demo runtime to avoid cross-CPU corruption.
+    let mpidr: u64;
+    unsafe { core::arch::asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nostack, preserves_flags)); }
+    if (mpidr & 0xff) != 0 { return; }
     unsafe {
         let cur = A64_CUR;
         A64_CTX[cur].regs = frame.regs;
