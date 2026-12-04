@@ -1902,24 +1902,32 @@ static mut A64_TICKS: [u64; 2] = [0; 2];
 static A64_RUNNING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 #[cfg(target_arch = "aarch64")]
-static mut A64_STACK0: [u8; 4096] = [0; 4096];
-#[cfg(target_arch = "aarch64")]
 static mut A64_STACK1: [u8; 4096] = [0; 4096];
 #[cfg(target_arch = "aarch64")]
-unsafe extern "C" fn a64_thread0() -> ! { loop { core::hint::spin_loop(); } }
+static A64_T1_WORK: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 #[cfg(target_arch = "aarch64")]
-unsafe extern "C" fn a64_thread1() -> ! { loop { core::hint::spin_loop(); } }
+unsafe extern "C" fn a64_thread1() -> ! {
+    loop {
+        A64_T1_WORK.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        core::hint::spin_loop();
+    }
+}
 
 #[cfg(target_arch = "aarch64")]
 pub(crate) fn aarch64_start_preempt_demo() {
     unsafe {
         let sp1 = core::ptr::addr_of!(A64_STACK1) as u64 + 4096 - 16;
         A64_CTX[0] = Aarch64ThreadCtx { regs: [0;31], sp: 0, elr: 0, spsr: 0, active: true }; // captured on first preempt
-        A64_CTX[1] = Aarch64ThreadCtx { regs: [0;31], sp: sp1, elr: a64_thread1 as usize as u64, spsr: 0x5, active: true };
+        A64_CTX[1] = Aarch64ThreadCtx { regs: [0;31], sp: sp1, elr: a64_thread1 as usize as u64, spsr: 0x5, active: true }; // EL1h
         A64_CUR = 0;
         A64_TICKS = [0,0];
         A64_RUNNING.store(true, core::sync::atomic::Ordering::Release);
     }
+}
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_thread1_work() -> u64 {
+    A64_T1_WORK.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 #[cfg(target_arch = "aarch64")]

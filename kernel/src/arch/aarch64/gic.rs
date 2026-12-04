@@ -267,6 +267,16 @@ unsafe fn init_lpi_tables() {
     mmio_write32(rd, GICR_CTLR, ctlr | 1);
 }
 
+unsafe fn clean_dcache_range(start: *const u8, len: usize) {
+    let mut addr = (start as usize) & !63usize;
+    let end = (start as usize + len + 63) & !63usize;
+    while addr < end {
+        core::arch::asm!("dc cvac, {}", in(reg) addr, options(nostack, preserves_flags));
+        addr += 64;
+    }
+    core::arch::asm!("dsb ish", options(nostack, preserves_flags));
+}
+
 unsafe fn its_cmd_write(idx: usize, w0: u64, w1: u64, w2: u64, w3: u64) {
     let base = core::ptr::addr_of_mut!(ITS_CMDQ) as *mut u64;
     let o = idx * 4;
@@ -274,6 +284,7 @@ unsafe fn its_cmd_write(idx: usize, w0: u64, w1: u64, w2: u64, w3: u64) {
     core::ptr::write_volatile(base.add(o + 1), w1);
     core::ptr::write_volatile(base.add(o + 2), w2);
     core::ptr::write_volatile(base.add(o + 3), w3);
+    clean_dcache_range(base.add(o) as *const u8, 32);
 }
 
 unsafe fn init_its() {
@@ -339,20 +350,32 @@ unsafe fn init_its() {
     crate::serial_write_u64(cb);
     crate::serial_write("\r\n");
 
-    // SYNC: RDbase=0 (simplest command to validate queue processing)
-    its_cmd_write(0, 0x05, 0, 0u64, 0);
+    // SYNC: RDbase may be physical redistributor address (PTA) or PE number.
+    let typer = its_read64(ITS, 0x0008); // GITS_TYPER
+    let pta = (typer >> 19) & 1;
+    let gicr_typer = its_read64(GICR_BASE, 0x0008);
+    let pe_num = (gicr_typer >> 8) & 0xffff; // Processor_Number
+    let rdbase = if pta == 1 { (GICR_BASE as u64) >> 16 } else { pe_num };
+    its_cmd_write(0, 0x05, 0, rdbase << 16, 0);
     core::arch::asm!("dsb ishst", options(nostack, preserves_flags));
     its_write64(ITS, GITS_CWRITER, 32);
     for _ in 0..2_000_000u32 {
-        if (its_read64(ITS, GITS_CREADR) as u32) == 96 { break; }
+        if (its_read64(ITS, GITS_CREADR) as u32) == 32 { break; }
         core::hint::spin_loop();
     }
     let creadr = its_read64(ITS, GITS_CREADR) as u32;
     let cwriter = its_read64(ITS, GITS_CWRITER) as u32;
+    let ctlr2 = mmio_read32(ITS, GITS_CTLR);
     crate::serial_write("ginux: aarch64 ITS cwriter=");
     crate::serial_write_u64(cwriter as u64);
     crate::serial_write(" creadr=");
     crate::serial_write_u64(creadr as u64);
+    crate::serial_write(" ctlr2=");
+    crate::serial_write_u64(ctlr2 as u64);
+    crate::serial_write(" pta=");
+    crate::serial_write_u64(pta);
+    crate::serial_write(" typer=");
+    crate::serial_write_u64(typer);
     crate::serial_write("\r\n");
 }
 
