@@ -455,15 +455,41 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         serial_write("\r\n");
     }
 
-    // Controlled AArch64 preemption/context-switch self-test (BSP-only hook also wired in timer IRQ).
-    unsafe { core::arch::asm!("msr daifset, #2", options(nostack, preserves_flags)); }
+    // AArch64 timer-IRQ-driven preemptive thread runtime demo (BSP).
     scheduler::aarch64_start_preempt_demo();
-    let mut frame = arch::current::cpu::architecture::ExceptionFrame { regs: [0; 31], sp: 0x1234, elr: 0x5678, spsr: 0x5, esr: 0, far: 0 };
-    scheduler::aarch64_timer_preempt(&mut frame);
-    let switched = frame.elr != 0x5678;
-    scheduler::aarch64_stop_preempt_demo();
-    unsafe { core::arch::asm!("msr daifclr, #2", options(nostack, preserves_flags)); }
-    serial_write(if switched { "ginux: aarch64 preempt switch OK\r\n" } else { "ginux: aarch64 preempt switch FAIL\r\n" });
+    let mut ok = false;
+    for _ in 0..50_000_000u32 {
+        unsafe { core::arch::asm!("msr daifset, #2", options(nostack, preserves_flags)); }
+        let (t0, t1) = scheduler::aarch64_preempt_ticks();
+        let w1 = scheduler::aarch64_thread1_work();
+        if t0 > 0 && t1 > 0 && w1 > 0 {
+            scheduler::aarch64_stop_preempt_demo();
+            unsafe { core::arch::asm!("msr daifclr, #2", options(nostack, preserves_flags)); }
+            ok = true;
+            break;
+        }
+        unsafe { core::arch::asm!("msr daifclr, #2", options(nostack, preserves_flags)); }
+        core::hint::spin_loop();
+    }
+    if !ok {
+        unsafe { core::arch::asm!("msr daifset, #2", options(nostack, preserves_flags)); }
+        scheduler::aarch64_stop_preempt_demo();
+        unsafe { core::arch::asm!("msr daifclr, #2", options(nostack, preserves_flags)); }
+    }
+    let (t0, t1) = scheduler::aarch64_preempt_ticks();
+    let w1 = scheduler::aarch64_thread1_work();
+    serial_write("ginux: aarch64 preempt ticks t0=");
+    serial_write_u64(t0);
+    serial_write(" t1=");
+    serial_write_u64(t1);
+    serial_write(" work1=");
+    serial_write_u64(w1);
+    serial_write("\r\n");
+    if ok {
+        serial_write("ginux: aarch64 preempt switch OK\r\n");
+    } else {
+        serial_write("ginux: aarch64 preempt switch FAIL\r\n");
+    }
 serial_write("ginux: aarch64 bring-up reached idle loop\r\n");
     loop {
         core::hint::spin_loop();

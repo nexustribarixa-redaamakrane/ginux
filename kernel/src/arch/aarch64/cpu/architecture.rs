@@ -106,7 +106,10 @@ ginux_aarch64_vector_table:
     ldp x26, x27, [sp, #(13 * 16)]
     ldp x28, x29, [sp, #(14 * 16)]
     ldr x30, [sp, #(30 * 8)]
-    add sp, sp, #(36 * 8)
+    mov x16, sp
+    ldr x17, [x16, #(31 * 8)]
+    mov sp, x17
+    ldp x16, x17, [x16, #(8 * 16)]
     eret
 .endm
 
