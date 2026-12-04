@@ -456,9 +456,13 @@ pub(crate) fn virtio_blk_smoke() -> bool {
     false
 }
 
-static mut NET_DESC: [VqDesc; 16] = [VqDesc { addr: 0, len: 0, flags: 0, next: 0 }; 16];
-static mut NET_AVAIL: VqAvail = VqAvail { flags: 0, idx: 0, ring: [0; 8], used_event: 0 };
-static mut NET_USED: VqUsed = VqUsed { flags: 0, idx: 0, ring: [VqUsedElem { id: 0, len: 0 }; 8], avail_event: 0 };
+static mut NET_RX_DESC: [VqDesc; 8] = [VqDesc { addr: 0, len: 0, flags: 0, next: 0 }; 8];
+static mut NET_RX_AVAIL: VqAvail = VqAvail { flags: 0, idx: 0, ring: [0; 8], used_event: 0 };
+static mut NET_RX_USED: VqUsed = VqUsed { flags: 0, idx: 0, ring: [VqUsedElem { id: 0, len: 0 }; 8], avail_event: 0 };
+static mut NET_RX_BUF: [u8; 2048] = [0; 2048];
+static mut NET_TX_DESC: [VqDesc; 8] = [VqDesc { addr: 0, len: 0, flags: 0, next: 0 }; 8];
+static mut NET_TX_AVAIL: VqAvail = VqAvail { flags: 0, idx: 0, ring: [0; 8], used_event: 0 };
+static mut NET_TX_USED: VqUsed = VqUsed { flags: 0, idx: 0, ring: [VqUsedElem { id: 0, len: 0 }; 8], avail_event: 0 };
 static mut NET_TX: [u8; 64] = [0; 64];
 
 pub(crate) fn virtio_net_smoke() -> bool {
@@ -467,13 +471,10 @@ pub(crate) fn virtio_net_smoke() -> bool {
     let mut base = 0usize;
     for i in 0..32usize {
         let b = BASE0 + i * STRIDE;
-        if mmio32(b, 0x000) == 0x7472_6976 && mmio32(b, 0x008) == 1 {
-            base = b; break;
-        }
+        if mmio32(b, 0x000) == 0x7472_6976 && mmio32(b, 0x008) == 1 { base = b; break; }
     }
     if base == 0 { crate::serial_write("ginux: aarch64 virtio-net not found\r\n"); return false; }
-    let version = mmio32(base, 0x004);
-    if version != 2 { crate::serial_write("ginux: aarch64 virtio-net unsupported version\r\n"); return false; }
+    if mmio32(base, 0x004) != 2 { crate::serial_write("ginux: aarch64 virtio-net unsupported version\r\n"); return false; }
     mmio32w(base, 0x070, 0);
     mmio32w(base, 0x070, 1);
     mmio32w(base, 0x070, 1 | 2);
@@ -485,44 +486,69 @@ pub(crate) fn virtio_net_smoke() -> bool {
     if (mmio32(base, 0x070) & 8) == 0 { crate::serial_write("ginux: aarch64 virtio-net features not ok\r\n"); mmio32w(base, 0x070, 128); return false; }
     status |= 4; mmio32w(base, 0x070, status);
 
-    // TX queue is 1 on virtio-net (0=rx,1=tx)
-    mmio32w(base, 0x030, 1);
-    let qmax = mmio32(base, 0x034);
-    if qmax == 0 { crate::serial_write("ginux: aarch64 virtio-net no tx queue\r\n"); return false; }
-    let qsize = core::cmp::min(qmax, 8);
-    mmio32w(base, 0x038, qsize);
     unsafe {
-        NET_USED.idx = 0; NET_AVAIL.idx = 0; NET_AVAIL.flags = 0;
-        // virtio-net header (10 bytes) + minimal ethernet frame
-        for b in NET_TX.iter_mut() { *b = 0; }
-        // eth dst broadcast, src dummy, ethertype 0x0806 ARP
-        for i in 10..16 { NET_TX[i] = 0xff; }
-        NET_TX[16]=0x02; NET_TX[17]=0x00; NET_TX[18]=0x00; NET_TX[19]=0x00; NET_TX[20]=0x00; NET_TX[21]=0x01;
-        NET_TX[22]=0x08; NET_TX[23]=0x06;
-        let desc = core::ptr::addr_of!(NET_DESC) as u64;
-        let avail = core::ptr::addr_of!(NET_AVAIL) as u64;
-        let used = core::ptr::addr_of!(NET_USED) as u64;
+        // RX queue 0
+        mmio32w(base, 0x030, 0);
+        let qmax = mmio32(base, 0x034);
+        if qmax == 0 { crate::serial_write("ginux: aarch64 virtio-net no rx queue\r\n"); return false; }
+        let qsize = core::cmp::min(qmax, 8);
+        mmio32w(base, 0x038, qsize);
+        NET_RX_USED.idx = 0; NET_RX_AVAIL.idx = 0; NET_RX_AVAIL.flags = 0;
+        for b in NET_RX_BUF.iter_mut() { *b = 0; }
+        let desc = core::ptr::addr_of!(NET_RX_DESC) as u64;
+        let avail = core::ptr::addr_of!(NET_RX_AVAIL) as u64;
+        let used = core::ptr::addr_of!(NET_RX_USED) as u64;
         mmio32w(base, 0x080, desc as u32); mmio32w(base, 0x084, (desc >> 32) as u32);
         mmio32w(base, 0x090, avail as u32); mmio32w(base, 0x094, (avail >> 32) as u32);
         mmio32w(base, 0x0a0, used as u32);  mmio32w(base, 0x0a4, (used >> 32) as u32);
         mmio32w(base, 0x044, 1);
-        NET_DESC[0] = VqDesc { addr: core::ptr::addr_of!(NET_TX) as u64, len: NET_TX.len() as u32, flags: 0, next: 0 };
-        NET_AVAIL.ring[0] = 0;
+        NET_RX_DESC[0] = VqDesc { addr: core::ptr::addr_of!(NET_RX_BUF) as u64, len: NET_RX_BUF.len() as u32, flags: 2 /* WRITE */, next: 0 };
+        NET_RX_AVAIL.ring[0] = 0;
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
-        NET_AVAIL.idx = 1;
+        NET_RX_AVAIL.idx = 1;
+        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+        mmio32w(base, 0x050, 0); // notify rx queue 0
+
+        // TX queue 1
+        mmio32w(base, 0x030, 1);
+        let qmax = mmio32(base, 0x034);
+        if qmax == 0 { crate::serial_write("ginux: aarch64 virtio-net no tx queue\r\n"); return false; }
+        let qsize = core::cmp::min(qmax, 8);
+        mmio32w(base, 0x038, qsize);
+        NET_TX_USED.idx = 0; NET_TX_AVAIL.idx = 0; NET_TX_AVAIL.flags = 0;
+        for b in NET_TX.iter_mut() { *b = 0; }
+        for i in 10..16 { NET_TX[i] = 0xff; }
+        NET_TX[16]=0x02; NET_TX[17]=0x00; NET_TX[18]=0x00; NET_TX[19]=0x00; NET_TX[20]=0x00; NET_TX[21]=0x01;
+        NET_TX[22]=0x08; NET_TX[23]=0x06;
+        let desc = core::ptr::addr_of!(NET_TX_DESC) as u64;
+        let avail = core::ptr::addr_of!(NET_TX_AVAIL) as u64;
+        let used = core::ptr::addr_of!(NET_TX_USED) as u64;
+        mmio32w(base, 0x080, desc as u32); mmio32w(base, 0x084, (desc >> 32) as u32);
+        mmio32w(base, 0x090, avail as u32); mmio32w(base, 0x094, (avail >> 32) as u32);
+        mmio32w(base, 0x0a0, used as u32);  mmio32w(base, 0x0a4, (used >> 32) as u32);
+        mmio32w(base, 0x044, 1);
+        NET_TX_DESC[0] = VqDesc { addr: core::ptr::addr_of!(NET_TX) as u64, len: NET_TX.len() as u32, flags: 0, next: 0 };
+        NET_TX_AVAIL.ring[0] = 0;
+        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+        NET_TX_AVAIL.idx = 1;
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
         mmio32w(base, 0x050, 1); // notify tx queue 1
     }
+
+    let mut tx_ok = false;
+    let mut rx_used = 0u16;
     for _ in 0..10_000_000u32 {
-        let used_idx = unsafe { core::ptr::read_volatile(&NET_USED.idx) };
-        if used_idx >= 1 {
-            crate::serial_write("ginux: aarch64 virtio-net tx used=");
-            crate::serial_write_u64(used_idx as u64);
-            crate::serial_write("\r\n");
-            return true;
-        }
+        let tu = unsafe { core::ptr::read_volatile(&NET_TX_USED.idx) };
+        let ru = unsafe { core::ptr::read_volatile(&NET_RX_USED.idx) };
+        if tu >= 1 { tx_ok = true; }
+        if ru > rx_used { rx_used = ru; }
+        if tx_ok { break; }
         core::hint::spin_loop();
     }
-    crate::serial_write("ginux: aarch64 virtio-net tx timeout\r\n");
-    false
+    crate::serial_write("ginux: aarch64 virtio-net tx used=");
+    crate::serial_write_u64(unsafe { core::ptr::read_volatile(&NET_TX_USED.idx) } as u64);
+    crate::serial_write(" rx used=");
+    crate::serial_write_u64(unsafe { core::ptr::read_volatile(&NET_RX_USED.idx) } as u64);
+    crate::serial_write("\r\n");
+    tx_ok
 }
