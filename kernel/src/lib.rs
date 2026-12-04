@@ -466,7 +466,7 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         unsafe { core::arch::asm!("msr daifset, #2", options(nostack, preserves_flags)); }
         let (t0, t1) = scheduler::aarch64_preempt_ticks();
         let w1 = scheduler::aarch64_thread1_work();
-        if t0 > 0 && t1 > 0 && w1 > 0 {
+        if t0 >= 2 && t1 >= 2 && w1 > 0 {
             scheduler::aarch64_stop_preempt_demo();
             unsafe { core::arch::asm!("msr daifclr, #2", options(nostack, preserves_flags)); }
             ok = true;
