@@ -20,10 +20,6 @@ core::arch::global_asm!(
 .global ginux_aarch64_ap_entry
 // PSCI CPU_ON entry: x0=context (cpu index), MMU off, EL1 (QEMU virt).
 ginux_aarch64_ap_entry:
-    // Early MMIO-safe marker: AP reached entry (MMU off).
-    movz x9, #0x0900, lsl #16
-    mov w10, #0x41              // 'A'
-    str w10, [x9]
     mov x19, x0                 // save cpu index
     mrs x1, mpidr_el1
     and x1, x1, #0xff           // aff0
@@ -108,8 +104,10 @@ pub extern "C" fn ginux_aarch64_ap_rust_entry(cpu: usize) {
     crate::arch::current::timer::init();
 
     if cpu < AP_READY.len() {
+        // Publish the online count before the ready flag: the BSP treats
+        // AP_READY as the signal that the count already includes this CPU.
+        ONLINE.fetch_add(1, Ordering::Release);
         AP_READY[cpu].store(true, Ordering::Release);
-        ONLINE.fetch_add(1, Ordering::Relaxed);
     }
     crate::serial_write("ginux: aarch64 AP online\r\n");
     loop {

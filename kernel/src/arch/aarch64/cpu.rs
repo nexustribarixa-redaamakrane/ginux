@@ -15,6 +15,7 @@ pub(crate) mod linux_random;
 pub(crate) mod linux_signal;
 pub(crate) mod linux_syscall;
 pub(crate) mod linux_time;
+pub(crate) mod user_elf;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct LinuxActiveImageMapping {

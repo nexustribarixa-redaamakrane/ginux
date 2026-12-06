@@ -12,7 +12,7 @@ Linux-style strategy of keeping architecture-specific code under
 - **QEMU virt smoke**: `tests/qemu/aarch64-smoke.sh` passes on GICv2 and GICv3
   (AAVMF, cortex-a57, TCG, SMP=2). Validated markers include kernel entry,
   exception vectors, MMU/paging init, GIC init, timer IRQ, SMP online=2,
-  minimal EL0 SVC test, and idle loop.
+  minimal EL0 SVC test, a compiled ELF64 user binary, and idle loop.
 
 ## Implemented (bring-up)
 
@@ -35,10 +35,16 @@ Linux-style strategy of keeping architecture-specific code under
   Scheduler preemption hook wired to timer IRQ and preemption counters/arm state
   maintained; aarch64 scheduler runtime thread preemption is not yet active.
 - **SMP**: PSCI CPU_ON bring-up for APs, AP MMU enable from BSP kernel root,
-  per-CPU GIC/timer init, and SMP online=2 validated in QEMU smoke.
-  Early AP UART MMIO marker is emitted from the AP entry path.
-- **Syscall/userspace**: basic AArch64 SVC handler (write/exit/getpid/gettid/brk/uname
-  stubs) and a minimal in-kernel EL0 SVC smoke test (`AArch64 SVC OK`, exit=0).
+  per-CPU GIC/timer init, and SMP online=2 validated in QEMU smoke. The AP
+  publishes the online count before its ready flag so the BSP count is exact.
+- **Syscall/userspace**: AArch64 SVC handler for `write`, `exit`/`exit_group`,
+  `getpid`/`gettid`, `brk`, anonymous `mmap` and `uname`; a minimal in-kernel
+  EL0 SVC smoke test (`AArch64 SVC OK`, exit=0); and a bounded ELF64 loader
+  (`cpu/user_elf.rs`) that validates a static AArch64 executable, copies
+  `PT_LOAD` segments into a dedicated user window, and builds the Linux startup
+  stack (`argc`/`argv`/`envp`/`auxv`). The checked-in test binary
+  `tests/aarch64/userspace/hello.elf` (source and linker script alongside it)
+  exercises argv/envp, `brk`, `mmap`, `write` and `exit` under QEMU.
   Full Linux AArch64 ABI/userspace runtime is incomplete.
 
 ## Known Limitations
@@ -49,8 +55,9 @@ Linux-style strategy of keeping architecture-specific code under
 - **EL2 boot**: trampoline exists but EL2 boot is not runtime-validated in smoke.
 - **MMU hardening incomplete**: coarse 1GB blocks above 1GB, W^X not fully
   enforced, UEFI memory-type attributes not fully enforced.
-- **AArch64 Linux ABI/userspace incomplete**: only basic SVC stubs; no full
-  process loader/runtime validation.
+- **AArch64 Linux ABI/userspace incomplete**: a static ELF64 test binary runs,
+  but there is no full process model, dynamic linking, file-descriptor table,
+  or broader syscall surface.
 - **Virtio-mmio/PCI end-to-end wiring partially validated**: virtio-mmio MMIO
   slot probe detects QEMU virt virtio-mmio devices in smoke; full virtio
   driver/PCIe MSI-X end-to-end I/O path is not implemented.
@@ -88,6 +95,7 @@ make test-aarch64-smoke
 1. Implement GICv3 ITS (command queue, device/collection tables, LPI routing).
 2. Add aarch64 scheduler runtime/preemptive thread switching integrated with timer IRQ.
 3. Harden MMU: finer-grained page mappings, W^X, UEFI memory attributes, MMIO split.
-4. Expand AArch64 Linux ABI/syscall coverage and validate a real userspace ELF binary.
+4. Expand AArch64 Linux ABI/syscall coverage beyond the static ELF64 test binary
+   (process model, file descriptors, exceptions/signals, dynamic linking).
 5. Validate virtio-mmio/PCI device wiring end-to-end on QEMU virt.
 6. Runtime-validate EL2->EL1 path on an EL2 boot configuration.
