@@ -1893,45 +1893,51 @@ struct Aarch64ThreadCtx {
     active: bool,
 }
 #[cfg(target_arch = "aarch64")]
-static mut A64_CTX: [Aarch64ThreadCtx; 2] = [Aarch64ThreadCtx { regs: [0; 31], sp: 0, elr: 0, spsr: 0, active: false }; 2];
+const A64_MAX_THREADS: usize = 3;
+#[cfg(target_arch = "aarch64")]
+static mut A64_CTX: [Aarch64ThreadCtx; A64_MAX_THREADS] = [Aarch64ThreadCtx { regs: [0; 31], sp: 0, elr: 0, spsr: 0, active: false }; A64_MAX_THREADS];
 #[cfg(target_arch = "aarch64")]
 static mut A64_CUR: usize = 0;
 #[cfg(target_arch = "aarch64")]
-static mut A64_TICKS: [u64; 2] = [0; 2];
+static mut A64_TICKS: [u64; A64_MAX_THREADS] = [0; A64_MAX_THREADS];
 #[cfg(target_arch = "aarch64")]
 static A64_RUNNING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 #[cfg(target_arch = "aarch64")]
 static mut A64_STACK1: [u8; 4096] = [0; 4096];
 #[cfg(target_arch = "aarch64")]
+static mut A64_STACK2: [u8; 4096] = [0; 4096];
+#[cfg(target_arch = "aarch64")]
 static A64_T1_WORK: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 #[cfg(target_arch = "aarch64")]
-unsafe extern "C" fn a64_thread1() -> ! {
-    loop {
-        A64_T1_WORK.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        core::hint::spin_loop();
-    }
-}
+static A64_T2_WORK: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+#[cfg(target_arch = "aarch64")]
+unsafe extern "C" fn a64_thread1() -> ! { loop { A64_T1_WORK.fetch_add(1, core::sync::atomic::Ordering::Relaxed); core::hint::spin_loop(); } }
+#[cfg(target_arch = "aarch64")]
+unsafe extern "C" fn a64_thread2() -> ! { loop { A64_T2_WORK.fetch_add(1, core::sync::atomic::Ordering::Relaxed); core::hint::spin_loop(); } }
 
 #[cfg(target_arch = "aarch64")]
 pub(crate) fn aarch64_start_preempt_demo() {
     unsafe {
         let sp1 = core::ptr::addr_of!(A64_STACK1) as u64 + 4096 - 16;
-        A64_CTX[0] = Aarch64ThreadCtx { regs: [0;31], sp: 0, elr: 0, spsr: 0, active: true }; // captured on first preempt
-        A64_CTX[1] = Aarch64ThreadCtx { regs: [0;31], sp: sp1, elr: a64_thread1 as usize as u64, spsr: 0x5, active: true }; // EL1h
+        let sp2 = core::ptr::addr_of!(A64_STACK2) as u64 + 4096 - 16;
+        A64_CTX[0] = Aarch64ThreadCtx { regs: [0;31], sp: 0, elr: 0, spsr: 0, active: true }; // BSP/main captured on first IRQ
+        A64_CTX[1] = Aarch64ThreadCtx { regs: [0;31], sp: sp1, elr: a64_thread1 as usize as u64, spsr: 0x5, active: true };
+        A64_CTX[2] = Aarch64ThreadCtx { regs: [0;31], sp: sp2, elr: a64_thread2 as usize as u64, spsr: 0x5, active: true };
         A64_CUR = 0;
-        A64_TICKS = [0,0];
+        A64_TICKS = [0; A64_MAX_THREADS];
         A64_RUNNING.store(true, core::sync::atomic::Ordering::Release);
     }
 }
 
 #[cfg(target_arch = "aarch64")]
-pub(crate) fn aarch64_thread1_work() -> u64 {
-    A64_T1_WORK.load(core::sync::atomic::Ordering::Relaxed)
-}
-
+pub(crate) fn aarch64_thread1_work() -> u64 { A64_T1_WORK.load(core::sync::atomic::Ordering::Relaxed) }
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_thread2_work() -> u64 { A64_T2_WORK.load(core::sync::atomic::Ordering::Relaxed) }
 #[cfg(target_arch = "aarch64")]
 pub(crate) fn aarch64_preempt_ticks() -> (u64, u64) { unsafe { (A64_TICKS[0], A64_TICKS[1]) } }
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_preempt_ticks3() -> (u64, u64, u64) { unsafe { (A64_TICKS[0], A64_TICKS[1], A64_TICKS[2]) } }
 
 #[cfg(target_arch = "aarch64")]
 pub(crate) fn aarch64_stop_preempt_demo() {
@@ -1941,7 +1947,7 @@ pub(crate) fn aarch64_stop_preempt_demo() {
 #[cfg(target_arch = "aarch64")]
 pub(crate) fn aarch64_timer_preempt(frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame) {
     if !A64_RUNNING.load(core::sync::atomic::Ordering::Acquire) { return; }
-    // BSP-only demo runtime to avoid cross-CPU corruption.
+    // BSP-only run queue (AP-safe): APs return before touching shared state.
     let mpidr: u64;
     unsafe { core::arch::asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nostack, preserves_flags)); }
     if (mpidr & 0xff) != 0 { return; }
@@ -1953,8 +1959,13 @@ pub(crate) fn aarch64_timer_preempt(frame: &mut crate::arch::current::cpu::archi
         A64_CTX[cur].spsr = frame.spsr;
         A64_CTX[cur].active = true;
         A64_TICKS[cur] = A64_TICKS[cur].saturating_add(1);
-        let next = (cur + 1) % 2;
-        if A64_CTX[next].active {
+        // round-robin run queue
+        let mut next = cur;
+        for _ in 0..A64_MAX_THREADS {
+            next = (next + 1) % A64_MAX_THREADS;
+            if A64_CTX[next].active { break; }
+        }
+        if next != cur && A64_CTX[next].active {
             A64_CUR = next;
             frame.regs = A64_CTX[next].regs;
             frame.sp = A64_CTX[next].sp;

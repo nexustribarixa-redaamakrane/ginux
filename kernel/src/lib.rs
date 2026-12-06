@@ -459,14 +459,15 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         serial_write("\r\n");
     }
 
-    // AArch64 timer-IRQ-driven preemptive thread runtime demo (BSP).
+    // AArch64 timer-IRQ-driven preemptive kernel run-queue demo (BSP, 3 threads).
     scheduler::aarch64_start_preempt_demo();
     let mut ok = false;
-    for _ in 0..50_000_000u32 {
+    for _ in 0..80_000_000u32 {
         unsafe { core::arch::asm!("msr daifset, #2", options(nostack, preserves_flags)); }
-        let (t0, t1) = scheduler::aarch64_preempt_ticks();
+        let (t0, t1, t2) = scheduler::aarch64_preempt_ticks3();
         let w1 = scheduler::aarch64_thread1_work();
-        if t0 >= 2 && t1 >= 2 && w1 > 0 {
+        let w2 = scheduler::aarch64_thread2_work();
+        if t0 >= 2 && t1 >= 2 && t2 >= 2 && w1 > 0 && w2 > 0 {
             scheduler::aarch64_stop_preempt_demo();
             unsafe { core::arch::asm!("msr daifclr, #2", options(nostack, preserves_flags)); }
             ok = true;
@@ -480,14 +481,19 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         scheduler::aarch64_stop_preempt_demo();
         unsafe { core::arch::asm!("msr daifclr, #2", options(nostack, preserves_flags)); }
     }
-    let (t0, t1) = scheduler::aarch64_preempt_ticks();
+    let (t0, t1, t2) = scheduler::aarch64_preempt_ticks3();
     let w1 = scheduler::aarch64_thread1_work();
+    let w2 = scheduler::aarch64_thread2_work();
     serial_write("ginux: aarch64 preempt ticks t0=");
     serial_write_u64(t0);
     serial_write(" t1=");
     serial_write_u64(t1);
+    serial_write(" t2=");
+    serial_write_u64(t2);
     serial_write(" work1=");
     serial_write_u64(w1);
+    serial_write(" work2=");
+    serial_write_u64(w2);
     serial_write("\r\n");
     if ok {
         serial_write("ginux: aarch64 preempt switch OK\r\n");
