@@ -1,4 +1,5 @@
 pub(crate) mod acpi;
+pub(crate) mod fat;
 pub(crate) mod apic;
 pub(crate) mod cpu;
 pub(crate) mod iommu;

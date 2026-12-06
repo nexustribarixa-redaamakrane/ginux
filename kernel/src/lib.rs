@@ -422,21 +422,34 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
     }
 
     
-    // Checked-in static AArch64 ELF64 user binary: real program headers,
-    // Linux startup stack (argc/argv/envp), write/exit/brk/mmap syscalls.
+    // External static AArch64 ELF64 user binary read from the FAT ESP over
+    // virtio-blk: real program headers, Linux startup stack
+    // (argc/argv/envp), write/exit/brk/mmap syscalls.
     {
-        const USER_ELF: &[u8] = include_bytes!("../../tests/aarch64/userspace/hello.elf");
-        match arch::current::cpu::user_elf::load(USER_ELF, &[b"hello", b"arg1"], &[b"GINUX=1"]) {
-            Some(image) => {
-                arch::current::cpu::linux_syscall::reset_user_memory();
-                unsafe { arch::current::paging::set_user_block(1, true); }
-                let ret = arch::current::cpu::architecture::enter_el0_test(image.entry, image.stack);
-                unsafe { arch::current::paging::set_user_block(1, false); }
-                serial_write("ginux: aarch64 elf64 exit=");
-                serial_write_u64(ret);
+        static mut USER_ELF: [u8; 128 * 1024] = [0; 128 * 1024];
+        let length = unsafe { arch::current::pci::load_elf_from_fat_disk(&mut *core::ptr::addr_of_mut!(USER_ELF)) };
+        match length {
+            Some(length) => {
+                serial_write("ginux: aarch64 elf64 disk bytes=");
+                serial_write_u64(length as u64);
                 serial_write("\r\n");
+                let elf = unsafe {
+                    core::slice::from_raw_parts(core::ptr::addr_of!(USER_ELF) as *const u8, length)
+                };
+                match arch::current::cpu::user_elf::load(elf, &[b"hello", b"arg1"], &[b"GINUX=1"]) {
+                    Some(image) => {
+                        arch::current::cpu::linux_syscall::reset_user_memory();
+                        unsafe { arch::current::paging::set_user_block(1, true); }
+                        let ret = arch::current::cpu::architecture::enter_el0_test(image.entry, image.stack);
+                        unsafe { arch::current::paging::set_user_block(1, false); }
+                        serial_write("ginux: aarch64 elf64 exit=");
+                        serial_write_u64(ret);
+                        serial_write("\r\n");
+                    }
+                    None => serial_write("ginux: aarch64 elf64 load FAIL\r\n"),
+                }
             }
-            None => serial_write("ginux: aarch64 elf64 load FAIL\r\n"),
+            None => serial_write("ginux: aarch64 elf64 disk load FAIL\r\n"),
         }
     }
 

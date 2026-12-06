@@ -391,69 +391,169 @@ static mut BLK_REQ: BlkReq = BlkReq { ty: 0, reserved: 0, sector: 0 };
 static mut BLK_DATA: [u8; 512] = [0; 512];
 static mut BLK_STATUS: [u8; 1] = [0xFF];
 
-pub(crate) fn virtio_blk_smoke() -> bool {
+/// A virtio-mmio block device with queue 0 configured. Only one instance may
+/// be active at a time because the request rings are static bring-up storage.
+pub(crate) struct VirtioBlk {
+    base: usize,
+    queue_size: u16,
+}
+
+impl VirtioBlk {
+    fn init(base: usize) -> Option<Self> {
+        if mmio32(base, 0x004) != 2 {
+            return None;
+        }
+        mmio32w(base, 0x070, 0);
+        mmio32w(base, 0x070, 1);
+        mmio32w(base, 0x070, 1 | 2);
+        mmio32w(base, 0x014, 1);
+        let features = mmio32(base, 0x010);
+        mmio32w(base, 0x024, 1);
+        mmio32w(base, 0x020, features & 1);
+        mmio32w(base, 0x014, 0);
+        let _features_low = mmio32(base, 0x010);
+        mmio32w(base, 0x024, 0);
+        mmio32w(base, 0x020, 0);
+        let mut status = 1u32 | 2 | 8;
+        mmio32w(base, 0x070, status);
+        if (mmio32(base, 0x070) & 8) == 0 {
+            crate::serial_write("ginux: aarch64 virtio-blk features not ok\r\n");
+            mmio32w(base, 0x070, 128);
+            return None;
+        }
+        status |= 4;
+        mmio32w(base, 0x070, status);
+        mmio32w(base, 0x030, 0);
+        let queue_max = mmio32(base, 0x034);
+        if queue_max == 0 {
+            crate::serial_write("ginux: aarch64 virtio-blk no queue\r\n");
+            return None;
+        }
+        let queue_size = core::cmp::min(queue_max, 8) as u16;
+        mmio32w(base, 0x038, queue_size as u32);
+        unsafe {
+            BLK_USED.idx = 0;
+            BLK_AVAIL.idx = 0;
+            BLK_AVAIL.flags = 0;
+            BLK_STATUS[0] = 0xFF;
+            let desc = core::ptr::addr_of!(BLK_DESC) as u64;
+            let avail = core::ptr::addr_of!(BLK_AVAIL) as u64;
+            let used = core::ptr::addr_of!(BLK_USED) as u64;
+            mmio32w(base, 0x080, desc as u32);
+            mmio32w(base, 0x084, (desc >> 32) as u32);
+            mmio32w(base, 0x090, avail as u32);
+            mmio32w(base, 0x094, (avail >> 32) as u32);
+            mmio32w(base, 0x0a0, used as u32);
+            mmio32w(base, 0x0a4, (used >> 32) as u32);
+            mmio32w(base, 0x044, 1);
+        }
+        Some(Self { base, queue_size })
+    }
+
+    /// Reads one 512-byte sector and returns true when the device reported
+    /// success.
+    fn read_block(&mut self, sector: u64, output: &mut [u8; 512]) -> bool {
+        unsafe {
+            BLK_REQ = BlkReq { ty: 0, reserved: 0, sector };
+            BLK_STATUS[0] = 0xFF;
+            BLK_DESC[0] = VqDesc {
+                addr: core::ptr::addr_of!(BLK_REQ) as u64,
+                len: core::mem::size_of::<BlkReq>() as u32,
+                flags: 1,
+                next: 1,
+            };
+            BLK_DESC[1] = VqDesc {
+                addr: core::ptr::addr_of!(BLK_DATA) as u64,
+                len: 512,
+                flags: 2 | 1,
+                next: 2,
+            };
+            BLK_DESC[2] = VqDesc {
+                addr: core::ptr::addr_of!(BLK_STATUS) as u64,
+                len: 1,
+                flags: 2,
+                next: 0,
+            };
+            let slot = (BLK_AVAIL.idx % self.queue_size) as usize;
+            BLK_AVAIL.ring[slot] = 0;
+            core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+            let target = BLK_AVAIL.idx.wrapping_add(1);
+            BLK_AVAIL.idx = target;
+            core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+            mmio32w(self.base, 0x050, 0);
+            for _ in 0..10_000_000u32 {
+                if core::ptr::read_volatile(&BLK_USED.idx) == target {
+                    if core::ptr::read_volatile(&BLK_STATUS[0]) != 0 {
+                        return false;
+                    }
+                    output.copy_from_slice(&*core::ptr::addr_of!(BLK_DATA));
+                    return true;
+                }
+                core::hint::spin_loop();
+            }
+        }
+        crate::serial_write("ginux: aarch64 virtio-blk timeout\r\n");
+        false
+    }
+}
+
+impl super::fat::SectorReader for VirtioBlk {
+    fn read_sector(&mut self, lba: u64, out: &mut [u8; 512]) -> bool {
+        self.read_block(lba, out)
+    }
+}
+
+fn find_block_device() -> Option<VirtioBlk> {
     const BASE0: usize = 0x0a00_0000;
     const STRIDE: usize = 0x200;
-    let mut base = 0usize;
-    for i in 0..32usize {
-        let b = BASE0 + i * STRIDE;
-        if mmio32(b, 0x000) == 0x7472_6976 && mmio32(b, 0x008) == 2 {
-            base = b; break;
+    for index in 0..32usize {
+        let base = BASE0 + index * STRIDE;
+        if mmio32(base, 0x000) == 0x7472_6976 && mmio32(base, 0x008) == 2 {
+            if let Some(device) = VirtioBlk::init(base) {
+                return Some(device);
+            }
         }
     }
-    if base == 0 { crate::serial_write("ginux: aarch64 virtio-blk not found\r\n"); return false; }
-    let version = mmio32(base, 0x004);
-    if version != 2 { crate::serial_write("ginux: aarch64 virtio-blk unsupported version\r\n"); return false; }
-    mmio32w(base, 0x070, 0);
-    mmio32w(base, 0x070, 1);
-    mmio32w(base, 0x070, 1 | 2);
-    mmio32w(base, 0x014, 1); let f1 = mmio32(base, 0x010);
-    mmio32w(base, 0x024, 1); mmio32w(base, 0x020, f1 & 1);
-    mmio32w(base, 0x014, 0); let _f0 = mmio32(base, 0x010);
-    mmio32w(base, 0x024, 0); mmio32w(base, 0x020, 0);
-    let mut status = 1u32 | 2 | 8;
-    mmio32w(base, 0x070, status);
-    if (mmio32(base, 0x070) & 8) == 0 { crate::serial_write("ginux: aarch64 virtio-blk features not ok\r\n"); mmio32w(base, 0x070, 128); return false; }
-    status |= 4; mmio32w(base, 0x070, status);
-    mmio32w(base, 0x030, 0);
-    let qmax = mmio32(base, 0x034);
-    if qmax == 0 { crate::serial_write("ginux: aarch64 virtio-blk no queue\r\n"); return false; }
-    let qsize = core::cmp::min(qmax, 8);
-    mmio32w(base, 0x038, qsize);
-    unsafe {
-        BLK_USED.idx = 0; BLK_AVAIL.idx = 0; BLK_AVAIL.flags = 0;
-        for b in BLK_DATA.iter_mut() { *b = 0; }
-        BLK_STATUS[0] = 0xFF;
-        BLK_REQ = BlkReq { ty: 0, reserved: 0, sector: 0 };
-        let desc = core::ptr::addr_of!(BLK_DESC) as u64;
-        let avail = core::ptr::addr_of!(BLK_AVAIL) as u64;
-        let used = core::ptr::addr_of!(BLK_USED) as u64;
-        mmio32w(base, 0x080, desc as u32); mmio32w(base, 0x084, (desc >> 32) as u32);
-        mmio32w(base, 0x090, avail as u32); mmio32w(base, 0x094, (avail >> 32) as u32);
-        mmio32w(base, 0x0a0, used as u32);  mmio32w(base, 0x0a4, (used >> 32) as u32);
-        mmio32w(base, 0x044, 1);
-        BLK_DESC[0] = VqDesc { addr: core::ptr::addr_of!(BLK_REQ) as u64, len: core::mem::size_of::<BlkReq>() as u32, flags: 1, next: 1 };
-        BLK_DESC[1] = VqDesc { addr: core::ptr::addr_of!(BLK_DATA) as u64, len: 512, flags: 2 | 1, next: 2 };
-        BLK_DESC[2] = VqDesc { addr: core::ptr::addr_of!(BLK_STATUS) as u64, len: 1, flags: 2, next: 0 };
-        BLK_AVAIL.ring[0] = 0;
-        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
-        BLK_AVAIL.idx = 1;
-        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
-        mmio32w(base, 0x050, 0);
-    }
-    for _ in 0..10_000_000u32 {
-        let used_idx = unsafe { core::ptr::read_volatile(&BLK_USED.idx) };
-        if used_idx >= 1 {
-            let st = unsafe { core::ptr::read_volatile(&BLK_STATUS[0]) };
-            crate::serial_write("ginux: aarch64 virtio-blk status=");
-            crate::serial_write_u64(st as u64);
-            crate::serial_write("\r\n");
-            return st == 0;
+    None
+}
+
+pub(crate) fn virtio_blk_smoke() -> bool {
+    let Some(mut device) = find_block_device() else {
+        crate::serial_write("ginux: aarch64 virtio-blk not found\r\n");
+        return false;
+    };
+    let mut data = [0u8; 512];
+    let ok = device.read_block(0, &mut data);
+    crate::serial_write("ginux: aarch64 virtio-blk status=");
+    crate::serial_write_u64(if ok { 0 } else { 1 });
+    crate::serial_write("\r\n");
+    ok
+}
+
+/// Reads `TEST.ELF` from a FAT volume exposed as a virtio-mmio block device.
+pub(crate) fn load_elf_from_fat_disk(output: &mut [u8]) -> Option<usize> {
+    const BASE0: usize = 0x0a00_0000;
+    const STRIDE: usize = 0x200;
+    for index in 0..32usize {
+        let base = BASE0 + index * STRIDE;
+        if mmio32(base, 0x000) != 0x7472_6976 || mmio32(base, 0x008) != 2 {
+            continue;
         }
-        core::hint::spin_loop();
+        let Some(mut device) = VirtioBlk::init(base) else { continue; };
+        let Some(mut volume) = super::fat::FatVolume::mount(&mut device) else { continue; };
+        crate::serial_write("ginux: aarch64 FAT type=");
+        crate::serial_write_u64(volume.fat_type() as u64);
+        crate::serial_write("\r\n");
+        let Some((cluster, size)) = volume.find_file(&mut device, b"TEST    ELF") else {
+            continue;
+        };
+        if size as usize > output.len() {
+            return None;
+        }
+        let read = volume.read_file(&mut device, cluster, size, output)?;
+        return Some(read);
     }
-    crate::serial_write("ginux: aarch64 virtio-blk timeout\r\n");
-    false
+    None
 }
 
 static mut NET_RX_DESC: [VqDesc; 8] = [VqDesc { addr: 0, len: 0, flags: 0, next: 0 }; 8];

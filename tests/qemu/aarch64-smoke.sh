@@ -50,6 +50,8 @@ check_log() {
   grep -q "ginux: aarch64 SMP online=2" "$log"
   grep -q "AArch64 SVC OK" "$log"
   grep -q "ginux: aarch64 userspace SVC test exit=0" "$log"
+  grep -q "ginux: aarch64 FAT type=" "$log"
+  grep -q "ginux: aarch64 elf64 disk bytes=" "$log"
   grep -q "a64-user: start argc=0x2" "$log"
   grep -q "a64-user: argv1=arg1" "$log"
   grep -q "a64-user: env0=GINUX=1" "$log"
@@ -63,6 +65,13 @@ check_log() {
 
 DISK="$BUILD_DIR/test-disk.img"
 python -c "open('$DISK','wb').write(bytes(1024*1024))" 2>/dev/null || true
+
+# The kernel loads this binary from a FAT volume at runtime (no embedding).
+# A separate directory keeps UEFI from treating the disk as a boot device.
+ELF_DIR="$BUILD_DIR/elf-dir"
+rm -rf "$ELF_DIR"
+mkdir -p "$ELF_DIR"
+cp "$ROOT/tests/aarch64/userspace/hello.elf" "$ELF_DIR/TEST.ELF"
 
 run_case() {
   local gicver="$1"
@@ -79,6 +88,8 @@ run_case() {
     -drive if=pflash,format=raw,readonly=on,file="$AAVMF_CODE" \
     -drive if=pflash,format=raw,file="$VARS" \
     -drive if=virtio,format=raw,file=fat:rw:"$ESP_DIR" \
+    -drive if=none,id=elfdisk,format=raw,file=fat:rw:"$ELF_DIR" \
+    -device virtio-blk-device,drive=elfdisk \
     -global virtio-mmio.force-legacy=false \
     -drive if=none,id=hd0,file="$DISK",format=raw \
     -device virtio-blk-device,drive=hd0 \

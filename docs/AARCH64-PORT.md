@@ -44,7 +44,9 @@ Linux-style strategy of keeping architecture-specific code under
   `PT_LOAD` segments into a dedicated user window, and builds the Linux startup
   stack (`argc`/`argv`/`envp`/`auxv`). The checked-in test binary
   `tests/aarch64/userspace/hello.elf` (source and linker script alongside it)
-  exercises argv/envp, `brk`, `mmap`, `write` and `exit` under QEMU.
+  exercises argv/envp, `brk`, `mmap`, `write` and `exit` under QEMU. The kernel
+  reads that binary at runtime from a FAT12/16/32 volume on a virtio-mmio block
+  device (MBR partitions included) - it is not embedded in the kernel image.
   Full Linux AArch64 ABI/userspace runtime is incomplete.
 
 ## Known Limitations
