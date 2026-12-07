@@ -107,6 +107,9 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
             }
         }
         SYS_EXIT | SYS_EXIT_GROUP => {
+            if crate::scheduler::aarch64_user_exit(frame, a0) {
+                return;
+            }
             let ret_elr = TEST_RETURN_ELR.load(Ordering::Acquire);
             if ret_elr != 0 {
                 frame.elr = ret_elr;

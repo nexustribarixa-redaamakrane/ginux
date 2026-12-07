@@ -427,7 +427,12 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
     // (argc/argv/envp), write/exit/brk/mmap syscalls.
     {
         static mut USER_ELF: [u8; 128 * 1024] = [0; 128 * 1024];
-        let length = unsafe { arch::current::pci::load_elf_from_fat_disk(&mut *core::ptr::addr_of_mut!(USER_ELF)) };
+        let length = unsafe {
+            arch::current::pci::load_file_from_fat_disk(
+                b"TEST    ELF",
+                &mut *core::ptr::addr_of_mut!(USER_ELF),
+            )
+        };
         match length {
             Some(length) => {
                 serial_write("ginux: aarch64 elf64 disk bytes=");
@@ -494,6 +499,71 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
     } else {
         serial_write("ginux: aarch64 preempt switch FAIL\r\n");
     }
+
+    // EL0 preemption: two user threads share one image. The timer IRQ must
+    // round-robin them so each observes the other making progress, and each
+    // exits through SVC while the other keeps running.
+    {
+        static mut PREEMPT_ELF: [u8; 128 * 1024] = [0; 128 * 1024];
+        let length = unsafe {
+            arch::current::pci::load_file_from_fat_disk(
+                b"PREEMPT ELF",
+                &mut *core::ptr::addr_of_mut!(PREEMPT_ELF),
+            )
+        };
+        match length {
+            Some(length) => {
+                serial_write("ginux: aarch64 user preempt disk bytes=");
+                serial_write_u64(length as u64);
+                serial_write("\r\n");
+                let elf = unsafe {
+                    core::slice::from_raw_parts(core::ptr::addr_of!(PREEMPT_ELF) as *const u8, length)
+                };
+                if let Some(entry) = arch::current::cpu::user_elf::load_segments(elf) {
+                    let stack0 = arch::current::cpu::user_elf::build_startup_stack(
+                        &[b"preempt", b"0"],
+                        &[b"GINUX=1"],
+                        0x6fff_0000,
+                    )
+                    .unwrap_or(0);
+                    let stack1 = arch::current::cpu::user_elf::build_startup_stack(
+                        &[b"preempt", b"1"],
+                        &[b"GINUX=1"],
+                        0x6ffd_0000,
+                    )
+                    .unwrap_or(0);
+                    if stack0 != 0 && stack1 != 0 {
+                        scheduler::aarch64_start_user_preempt_demo(entry, stack0, stack1);
+                        arch::current::cpu::linux_syscall::reset_user_memory();
+                        unsafe { arch::current::paging::set_user_block(1, true); }
+                        let _ = arch::current::cpu::architecture::enter_el0_preemptable(entry, stack0);
+                        unsafe { arch::current::paging::set_user_block(1, false); }
+                        let (codes, ticks) = scheduler::aarch64_user_preempt_results();
+                        serial_write("ginux: aarch64 user preempt exit0=");
+                        serial_write_u64(codes[0]);
+                        serial_write(" exit1=");
+                        serial_write_u64(codes[1]);
+                        serial_write(" ticks0=");
+                        serial_write_u64(ticks[0]);
+                        serial_write(" ticks1=");
+                        serial_write_u64(ticks[1]);
+                        serial_write("\r\n");
+                        if codes[0] == 0 && codes[1] == 0 && ticks[0] > 0 && ticks[1] > 0 {
+                            serial_write("ginux: aarch64 user preempt OK\r\n");
+                        } else {
+                            serial_write("ginux: aarch64 user preempt FAIL\r\n");
+                        }
+                    } else {
+                        serial_write("ginux: aarch64 user preempt stack FAIL\r\n");
+                    }
+                } else {
+                    serial_write("ginux: aarch64 user preempt ELF FAIL\r\n");
+                }
+            }
+            None => serial_write("ginux: aarch64 user preempt disk load FAIL\r\n"),
+        }
+    }
+
 serial_write("ginux: aarch64 bring-up reached idle loop\r\n");
     loop {
         core::hint::spin_loop();

@@ -530,8 +530,8 @@ pub(crate) fn virtio_blk_smoke() -> bool {
     ok
 }
 
-/// Reads `TEST.ELF` from a FAT volume exposed as a virtio-mmio block device.
-pub(crate) fn load_elf_from_fat_disk(output: &mut [u8]) -> Option<usize> {
+/// Reads a short-named file from a FAT volume exposed as a virtio-mmio disk.
+pub(crate) fn load_file_from_fat_disk(name: &[u8; 11], output: &mut [u8]) -> Option<usize> {
     const BASE0: usize = 0x0a00_0000;
     const STRIDE: usize = 0x200;
     for index in 0..32usize {
@@ -544,7 +544,7 @@ pub(crate) fn load_elf_from_fat_disk(output: &mut [u8]) -> Option<usize> {
         crate::serial_write("ginux: aarch64 FAT type=");
         crate::serial_write_u64(volume.fat_type() as u64);
         crate::serial_write("\r\n");
-        let Some((cluster, size)) = volume.find_file(&mut device, b"TEST    ELF") else {
+        let Some((cluster, size)) = volume.find_file(&mut device, name) else {
             continue;
         };
         if size as usize > output.len() {

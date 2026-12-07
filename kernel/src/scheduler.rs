@@ -1975,6 +1975,150 @@ pub(crate) fn aarch64_timer_preempt(frame: &mut crate::arch::current::cpu::archi
     }
 }
 
+// --- EL0 (user) preemptive run queue -------------------------------------
+//
+// Two user threads share one loaded image. The timer IRQ saves/restores the
+// EL0 exception frame plus SP_EL0, and SVC exit hands the CPU to the other
+// thread instead of returning to the kernel while one is still runnable.
+
+#[cfg(target_arch = "aarch64")]
+#[derive(Clone, Copy)]
+struct Aarch64UserCtx {
+    regs: [u64; 31],
+    sp: u64,
+    elr: u64,
+    spsr: u64,
+    active: bool,
+    exited: bool,
+    exit_code: u64,
+    ticks: u64,
+}
+
+#[cfg(target_arch = "aarch64")]
+const A64U_MAX_THREADS: usize = 2;
+#[cfg(target_arch = "aarch64")]
+static mut A64U_CTX: [Aarch64UserCtx; A64U_MAX_THREADS] = [Aarch64UserCtx {
+    regs: [0; 31],
+    sp: 0,
+    elr: 0,
+    spsr: 0,
+    active: false,
+    exited: false,
+    exit_code: 0,
+    ticks: 0,
+}; A64U_MAX_THREADS];
+#[cfg(target_arch = "aarch64")]
+static mut A64U_CUR: usize = 0;
+#[cfg(target_arch = "aarch64")]
+static A64U_RUNNING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_arch = "aarch64")]
+fn a64u_next(cur: usize) -> Option<usize> {
+    unsafe {
+        let mut next = cur;
+        for _ in 0..A64U_MAX_THREADS {
+            next = (next + 1) % A64U_MAX_THREADS;
+            if A64U_CTX[next].active && !A64U_CTX[next].exited {
+                return Some(next);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_arch = "aarch64")]
+fn a64u_switch_to(frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame, next: usize) {
+    unsafe {
+        A64U_CUR = next;
+        frame.regs = A64U_CTX[next].regs;
+        frame.elr = A64U_CTX[next].elr;
+        frame.spsr = A64U_CTX[next].spsr;
+        core::arch::asm!("msr sp_el0, {}", in(reg) A64U_CTX[next].sp, options(nostack, preserves_flags));
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_start_user_preempt_demo(entry: u64, stack0: u64, stack1: u64) {
+    unsafe {
+        A64U_CTX[0] = Aarch64UserCtx {
+            regs: [0; 31], sp: stack0, elr: entry, spsr: 0,
+            active: true, exited: false, exit_code: 0, ticks: 0,
+        };
+        A64U_CTX[1] = Aarch64UserCtx {
+            regs: [0; 31], sp: stack1, elr: entry, spsr: 0,
+            active: true, exited: false, exit_code: 0, ticks: 0,
+        };
+        A64U_CUR = 0;
+        A64U_RUNNING.store(true, core::sync::atomic::Ordering::Release);
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_user_preempt(
+    frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame,
+) {
+    if !A64U_RUNNING.load(core::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    // Only preempt EL0t frames; kernel frames belong to the other demo.
+    if frame.spsr & 0xf != 0 {
+        return;
+    }
+    let mpidr: u64;
+    unsafe { core::arch::asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nostack, preserves_flags)); }
+    if (mpidr & 0xff) != 0 { return; }
+    unsafe {
+        let cur = A64U_CUR;
+        A64U_CTX[cur].regs = frame.regs;
+        A64U_CTX[cur].elr = frame.elr;
+        A64U_CTX[cur].spsr = frame.spsr;
+        let sp: u64;
+        core::arch::asm!("mrs {}, sp_el0", out(reg) sp, options(nostack, preserves_flags));
+        A64U_CTX[cur].sp = sp;
+        A64U_CTX[cur].ticks = A64U_CTX[cur].ticks.saturating_add(1);
+        if let Some(next) = a64u_next(cur) {
+            a64u_switch_to(frame, next);
+        }
+    }
+}
+
+/// Handles SVC exit from a user thread. Returns true when the CPU was handed
+/// to another runnable user thread.
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_user_exit(
+    frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame,
+    code: u64,
+) -> bool {
+    if !A64U_RUNNING.load(core::sync::atomic::Ordering::Acquire) {
+        return false;
+    }
+    if frame.spsr & 0xf != 0 {
+        return false;
+    }
+    unsafe {
+        let cur = A64U_CUR;
+        A64U_CTX[cur].active = false;
+        A64U_CTX[cur].exited = true;
+        A64U_CTX[cur].exit_code = code;
+        if let Some(next) = a64u_next(cur) {
+            a64u_switch_to(frame, next);
+            return true;
+        }
+        A64U_RUNNING.store(false, core::sync::atomic::Ordering::Release);
+    }
+    false
+}
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_user_preempt_results() -> ([u64; 2], [u64; 2]) {
+    unsafe {
+        (
+            [A64U_CTX[0].exit_code, A64U_CTX[1].exit_code],
+            [A64U_CTX[0].ticks, A64U_CTX[1].ticks],
+        )
+    }
+}
+
 pub(crate) fn preempt_runtime(
     frame: &mut UserInterruptFrame,
     code_selector: u16,

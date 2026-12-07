@@ -157,6 +157,7 @@ pub extern "C" fn ginux_aarch64_irq_handler(frame: &mut ExceptionFrame) {
     if irq == 27 {
         crate::arch::current::timer::handle_irq();
         crate::scheduler::aarch64_timer_preempt(frame);
+        crate::scheduler::aarch64_user_preempt(frame);
     }
     crate::arch::current::gic::end_of_interrupt(irq);
 }
@@ -230,7 +231,7 @@ core::arch::global_asm!(
     r#"
 .section .text
 .global ginux_aarch64_enter_el0
-// x0 = entry, x1 = user_sp, x2 = test_return_sp_addr
+// x0 = entry, x1 = user_sp, x2 = test_return_sp_addr, x3 = spsr
 ginux_aarch64_enter_el0:
     // Save callee-saved regs and kernel return info
     sub sp, sp, #96
@@ -245,8 +246,7 @@ ginux_aarch64_enter_el0:
     // Set up EL0
     msr sp_el0, x1
     msr elr_el1, x0
-    mov x9, #0x3c0           // SPSR: EL0t, DAIF masked
-    msr spsr_el1, x9
+    msr spsr_el1, x3
     mov x0, xzr
     mov x1, xzr
     mov x2, xzr
@@ -295,15 +295,25 @@ ginux_aarch64_user_test_return:
 
 extern "C" {
     fn ginux_aarch64_drop_to_el1();
-    fn ginux_aarch64_enter_el0(entry: u64, user_sp: u64, test_return_sp_slot: *mut u64) -> u64;
+    fn ginux_aarch64_enter_el0(entry: u64, user_sp: u64, test_return_sp_slot: *mut u64, spsr: u64) -> u64;
     fn ginux_aarch64_user_test_return();
 }
 
+/// Runs `entry` at EL0 with IRQs masked and returns its exit code.
 pub(crate) fn enter_el0_test(entry: u64, user_sp: u64) -> u64 {
+    enter_el0_with_spsr(entry, user_sp, 0x3c0)
+}
+
+/// Runs `entry` at EL0 with IRQs enabled so the timer can preempt it.
+pub(crate) fn enter_el0_preemptable(entry: u64, user_sp: u64) -> u64 {
+    enter_el0_with_spsr(entry, user_sp, 0x0)
+}
+
+fn enter_el0_with_spsr(entry: u64, user_sp: u64, spsr: u64) -> u64 {
     let ret_addr = ginux_aarch64_user_test_return as *const () as usize as u64;
     let sp_slot = crate::arch::current::cpu::linux_syscall::test_return_sp_addr();
     crate::arch::current::cpu::linux_syscall::set_test_return(ret_addr, 0);
-    let ret = unsafe { ginux_aarch64_enter_el0(entry, user_sp, sp_slot) };
+    let ret = unsafe { ginux_aarch64_enter_el0(entry, user_sp, sp_slot, spsr) };
     crate::arch::current::cpu::linux_syscall::clear_test_return();
     ret
 }

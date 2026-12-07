@@ -31,9 +31,12 @@ Linux-style strategy of keeping architecture-specific code under
   registers (v3) initialized. Per-CPU redistributor stride 0x20000 used for
   SGI/PPI on GICv3. GICv3 runtime validated in QEMU smoke. **ITS is not
   implemented.**
-- **Timer**: ARM generic virtual timer (PPI 27) initialized; IRQ observed.
-  Scheduler preemption hook wired to timer IRQ and preemption counters/arm state
-  maintained; aarch64 scheduler runtime thread preemption is not yet active.
+- **Timer**: ARM generic virtual timer (PPI 27) initialized at 100 Hz; IRQ
+  observed. Scheduler preemption hook wired to the timer IRQ. Bring-up run
+  queues validated in QEMU: a 3-thread kernel-thread round robin and a 2-thread
+  EL0 round robin with SP_EL0/frame switching (`user preempt OK`, both threads
+  observe the other progressing while still looping). A general AP-safe
+  scheduler for arbitrary threads is still incomplete.
 - **SMP**: PSCI CPU_ON bring-up for APs, AP MMU enable from BSP kernel root,
   per-CPU GIC/timer init, and SMP online=2 validated in QEMU smoke. The AP
   publishes the online count before its ready flag so the BSP count is exact.
@@ -52,8 +55,9 @@ Linux-style strategy of keeping architecture-specific code under
 ## Known Limitations
 
 - **ITS not implemented** (GICv3 MSI/ITS).
-- **Scheduler preemption not fully integrated**: timer IRQ hook/counters exist,
-  but no aarch64 preemptive thread scheduler runtime.
+- **Scheduler preemption partially integrated**: BSP-only bring-up run queues
+  preempt kernel threads and EL0 threads on the timer IRQ, but there is no
+  general AP-safe scheduler for arbitrary kernel/user threads.
 - **EL2 boot**: trampoline exists but EL2 boot is not runtime-validated in smoke.
 - **MMU hardening incomplete**: coarse 1GB blocks above 1GB, W^X not fully
   enforced, UEFI memory-type attributes not fully enforced.
@@ -95,7 +99,8 @@ make test-aarch64-smoke
 ## Next Steps
 
 1. Implement GICv3 ITS (command queue, device/collection tables, LPI routing).
-2. Add aarch64 scheduler runtime/preemptive thread switching integrated with timer IRQ.
+2. Replace the BSP bring-up run queues with a general AP-safe scheduler for
+   arbitrary kernel and user threads.
 3. Harden MMU: finer-grained page mappings, W^X, UEFI memory attributes, MMIO split.
 4. Expand AArch64 Linux ABI/syscall coverage beyond the static ELF64 test binary
    (process model, file descriptors, exceptions/signals, dynamic linking).

@@ -60,6 +60,9 @@ check_log() {
   grep -q "a64-user: exit 0" "$log"
   grep -q "ginux: aarch64 elf64 exit=0" "$log"
   grep -q "ginux: aarch64 preempt switch OK" "$log"
+  grep -q "a64-preempt: thread 0 done .*saw_other=1" "$log"
+  grep -q "a64-preempt: thread 1 done .*saw_other=1" "$log"
+  grep -q "ginux: aarch64 user preempt OK" "$log"
   grep -q "ginux: aarch64 bring-up reached idle loop" "$log"
 }
 
@@ -72,6 +75,7 @@ ELF_DIR="$BUILD_DIR/elf-dir"
 rm -rf "$ELF_DIR"
 mkdir -p "$ELF_DIR"
 cp "$ROOT/tests/aarch64/userspace/hello.elf" "$ELF_DIR/TEST.ELF"
+cp "$ROOT/tests/aarch64/userspace/preempt.elf" "$ELF_DIR/PREEMPT.ELF"
 
 run_case() {
   local gicver="$1"

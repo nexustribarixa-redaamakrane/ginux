@@ -78,6 +78,13 @@ pub(crate) fn load(
     argv: &[&[u8]],
     envp: &[&[u8]],
 ) -> Option<LoadedUserImage> {
+    let entry = load_segments(image)?;
+    let stack = build_startup_stack(argv, envp, USER_STACK_TOP)?;
+    Some(LoadedUserImage { entry, stack })
+}
+
+/// Validates and copies the `PT_LOAD` segments, returning the entry point.
+pub(crate) fn load_segments(image: &[u8]) -> Option<u64> {
     if image.get(0..4)? != b"\x7fELF" {
         return None;
     }
@@ -136,14 +143,13 @@ pub(crate) fn load(
     if loaded_segments == 0 || !(USER_IMAGE_MIN..USER_IMAGE_MAX).contains(&entry) {
         return None;
     }
-
-    let stack = build_startup_stack(argv, envp)?;
-    Some(LoadedUserImage { entry, stack })
+    Some(entry)
 }
 
-/// Builds the Linux AArch64 startup stack and returns the initial SP.
-fn build_startup_stack(argv: &[&[u8]], envp: &[&[u8]]) -> Option<u64> {
-    let mut cursor = USER_STACK_TOP;
+/// Builds the Linux AArch64 startup stack below `top` and returns the
+/// initial SP.
+pub(crate) fn build_startup_stack(argv: &[&[u8]], envp: &[&[u8]], top: u64) -> Option<u64> {
+    let mut cursor = top;
 
     // Copy strings below the stack top, keeping the stack 16-byte aligned.
     let mut argv_pointers = [0u64; 16];
@@ -196,6 +202,6 @@ fn build_startup_stack(argv: &[&[u8]], envp: &[&[u8]]) -> Option<u64> {
         index += 1;
         core::ptr::write(base.add(index), 0);
     }
-    clean_and_invalidate(stack, USER_STACK_TOP);
+    clean_and_invalidate(stack, top);
     Some(stack)
 }
