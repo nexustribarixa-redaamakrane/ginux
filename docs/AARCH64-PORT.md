@@ -24,9 +24,11 @@ Linux-style strategy of keeping architecture-specific code under
 - **Exceptions/IRQs**: VBAR_EL1 vector table installed; sync/IRQ handlers active.
 - **MMU/paging**: TTBR0/TTBR1 identity+direct-map scheme, MAIR/TCR configured,
   2MB L2 blocks for the first 1GB and for 1GB-3GB RAM window, 1GB blocks above
-  3GB. Direct-map (TTBR1/high alias) is NX; identity RAM mapping remains
-  executable where kernel runs. Full W^X split and UEFI memory-attribute
-  enforcement remain incomplete.
+  3GB, plus a second L1 table covering 512GB-1TB. PCIe ECAM and 64-bit BAR
+  windows placed above RAM are identity-mapped as device memory on demand
+  (`map_identity_device_range`). Direct-map (TTBR1/high alias) is NX; identity
+  RAM mapping remains executable where kernel runs. Full W^X split and UEFI
+  memory-attribute enforcement remain incomplete.
 - **GICv2/GICv3**: distributor/CPU interface (v2) and redistributor/system
   registers (v3) initialized. Per-CPU redistributor stride 0x20000 used for
   SGI/PPI on GICv3. GICv3 runtime validated in QEMU smoke. **ITS is not
@@ -49,9 +51,11 @@ Linux-style strategy of keeping architecture-specific code under
   stack (`argc`/`argv`/`envp`/`auxv`). The checked-in test binary
   `tests/aarch64/userspace/hello.elf` (source and linker script alongside it)
   exercises argv/envp, `brk`, `mmap`, `write` and `exit` under QEMU. The kernel
-  reads that binary at runtime from a FAT12/16/32 volume on a virtio-mmio block
-  device (MBR partitions included) - it is not embedded in the kernel image.
-  Full Linux AArch64 ABI/userspace runtime is incomplete.
+  reads that binary at runtime from a FAT12/16/32 volume (MBR partitions
+  included) - it is not embedded in the kernel image. Both transports are
+  exercised: `TEST.ELF` comes from the real ESP over virtio-pci (modern
+  capabilities, ECAM located through ACPI MCFG), and `PREEMPT.ELF` from a
+  virtio-mmio disk. Full Linux AArch64 ABI/userspace runtime is incomplete.
 
 ## Known Limitations
 
@@ -65,9 +69,10 @@ Linux-style strategy of keeping architecture-specific code under
 - **AArch64 Linux ABI/userspace incomplete**: a static ELF64 test binary runs,
   but there is no full process model, dynamic linking, file-descriptor table,
   or broader syscall surface.
-- **Virtio-mmio/PCI end-to-end wiring partially validated**: virtio-mmio MMIO
-  slot probe detects QEMU virt virtio-mmio devices in smoke; full virtio
-  driver/PCIe MSI-X end-to-end I/O path is not implemented.
+- **Virtio/PCIe partially validated**: virtio-mmio (rng/blk/net) and virtio-pci
+  modern transport for block I/O work in smoke, but there is no PCIe MSI-X
+  interrupt delivery, no PCIe device discovery beyond the first virtio block
+  function, and BAR mappings are coarse 1GB device blocks.
 - **x86-named compatibility modules** (`apic`, some PCI assumptions) still exist.
 
 ## Layout
@@ -82,6 +87,8 @@ Linux-style strategy of keeping architecture-specific code under
   - `smp.rs` - PSCI SMP bring-up
   - `psci.rs` - PSCI HVC calls
   - `uart.rs` - PL011 UART
+  - `pcie.rs` - PCIe ECAM enumeration and virtio-pci modern capabilities
+  - `fat.rs` - read-only FAT12/16/32 volume reader
   - `acpi.rs`, `pci.rs`, `iommu.rs`, `apic.rs` - platform/compat interfaces
 
 ## Build / Run / Test

@@ -37,6 +37,7 @@ static mut L2_ID_1: PageTable = PageTable::empty();    // 1GB..2GB identity (RAM
 static mut L2_HIGH_1: PageTable = PageTable::empty();  // 1GB..2GB direct map
 static mut L2_ID_2: PageTable = PageTable::empty();    // 2GB..3GB identity (RAM)
 static mut L2_HIGH_2: PageTable = PageTable::empty();  // 2GB..3GB direct map
+static mut L1_ID_1: PageTable = PageTable::empty();    // 512GB..1TB identity (PCIe high MMIO)
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct MmioMapping {
@@ -164,6 +165,7 @@ unsafe fn init_tables(max_pa: u64, image_base: u64, image_size: u64, boot_info: 
     *l2_high_2 = PageTable::empty();
 
     l0.0[0] = table_addr(l1_id) | PTE_VALID | PTE_TABLE;
+    l0.0[1] = table_addr(&*core::ptr::addr_of!(L1_ID_1)) | PTE_VALID | PTE_TABLE;
     l0.0[256] = table_addr(l1_high) | PTE_VALID | PTE_TABLE;
 
     // First 1GB via L2 2MB blocks: device for MMIO, normal for RAM windows if any.
@@ -308,6 +310,48 @@ pub(crate) fn install_initial_identity_map(
         virtio_network_msix: make(_virtio_network_msix),
         iommu: _iommu.map(|(p, l)| MmioMapping { physical_base: p, virtual_base: p, length: l }),
     })
+}
+
+/// Maps an identity-mapped 1GB device block range into the low (TTBR0)
+/// translation if it is not already present. Needed for PCIe ECAM/MMIO
+/// windows that firmware places outside the RAM-derived identity limit.
+pub(crate) fn map_identity_device_range(base: u64, length: usize) -> bool {
+    let Some(end) = base.checked_add(length as u64) else { return false; };
+    let mut start = base & !((1u64 << 30) - 1);
+    let end = (end + ((1u64 << 30) - 1)) & !((1u64 << 30) - 1);
+    while start < end {
+        unsafe {
+            let l0_index = (start >> 39) as usize;
+            let l1 = if l0_index == 0 {
+                &mut *core::ptr::addr_of_mut!(L1_ID)
+            } else if l0_index == 1 {
+                &mut *core::ptr::addr_of_mut!(L1_ID_1)
+            } else {
+                return false;
+            };
+            let l1_index = ((start >> 30) & (PAGE_TABLE_ENTRIES as u64 - 1)) as usize;
+            if l1.0[l1_index] & PTE_VALID == 0 {
+                l1.0[l1_index] = start
+                    | PTE_VALID
+                    | PTE_AF
+                    | PTE_SH_INNER
+                    | PTE_AP_RW_EL1
+                    | PTE_ATTR_DEVICE
+                    | PTE_PXN
+                    | PTE_UXN;
+                clean_table(l1);
+                core::arch::asm!(
+                    "dsb ishst",
+                    "tlbi vmalle1",
+                    "dsb ish",
+                    "isb",
+                    options(nostack, preserves_flags)
+                );
+            }
+        }
+        start += 1u64 << 30;
+    }
+    true
 }
 
 pub(crate) fn supervisor_write_protect_enabled() -> bool { true }

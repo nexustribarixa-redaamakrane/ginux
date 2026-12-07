@@ -51,6 +51,8 @@ check_log() {
   grep -q "AArch64 SVC OK" "$log"
   grep -q "ginux: aarch64 userspace SVC test exit=0" "$log"
   grep -q "ginux: aarch64 FAT type=" "$log"
+  grep -q "ginux: aarch64 FAT transport=pci" "$log"
+  grep -q "ginux: aarch64 FAT transport=mmio" "$log"
   grep -q "ginux: aarch64 elf64 disk bytes=" "$log"
   grep -q "a64-user: start argc=0x2" "$log"
   grep -q "a64-user: argv1=arg1" "$log"
@@ -75,7 +77,8 @@ python -c "open('$DISK','wb').write(bytes(1024*1024))" 2>/dev/null || true
 ELF_DIR="$BUILD_DIR/elf-dir"
 rm -rf "$ELF_DIR"
 mkdir -p "$ELF_DIR"
-cp "$ROOT/tests/aarch64/userspace/hello.elf" "$ELF_DIR/TEST.ELF"
+# TEST.ELF lives on the ESP read over PCI; PREEMPT.ELF on the mmio disk.
+cp "$ROOT/tests/aarch64/userspace/hello.elf" "$ESP_DIR/TEST.ELF"
 cp "$ROOT/tests/aarch64/userspace/preempt.elf" "$ELF_DIR/PREEMPT.ELF"
 
 run_case() {

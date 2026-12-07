@@ -280,6 +280,11 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
     serial_write("\r\n");
     serial_write("ginux: aarch64 exception vectors installed\r\n");
     serial_write("ginux: aarch64 MMU/paging initialized\r\n");
+    if arch::current::pcie::init(boot_info) {
+        serial_write("ginux: aarch64 PCIe ECAM discovered\r\n");
+    } else {
+        serial_write("ginux: aarch64 PCIe ECAM unavailable\r\n");
+    }
 
     if arch::current::gic::init() {
         serial_write("ginux: aarch64 GIC initialized version=");

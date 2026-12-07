@@ -391,46 +391,171 @@ static mut BLK_REQ: BlkReq = BlkReq { ty: 0, reserved: 0, sector: 0 };
 static mut BLK_DATA: [u8; 512] = [0; 512];
 static mut BLK_STATUS: [u8; 1] = [0xFF];
 
-/// A virtio-mmio block device with queue 0 configured. Only one instance may
-/// be active at a time because the request rings are static bring-up storage.
+fn bar_read8(address: usize) -> u8 { unsafe { core::ptr::read_volatile(address as *const u8) } }
+fn bar_read16(address: usize) -> u16 { unsafe { core::ptr::read_volatile(address as *const u16) } }
+fn bar_read32(address: usize) -> u32 { unsafe { core::ptr::read_volatile(address as *const u32) } }
+fn bar_write8(address: usize, value: u8) { unsafe { core::ptr::write_volatile(address as *mut u8, value) } }
+fn bar_write16(address: usize, value: u16) { unsafe { core::ptr::write_volatile(address as *mut u16, value) } }
+fn bar_write32(address: usize, value: u32) { unsafe { core::ptr::write_volatile(address as *mut u32, value) } }
+fn bar_write64(address: usize, value: u64) {
+    bar_write32(address, value as u32);
+    bar_write32(address + 4, (value >> 32) as u32);
+}
+
+/// Virtio block transport: legacy-free virtio-mmio or virtio-pci modern
+/// capabilities. The PCI variant reaches the ESP that UEFI booted from.
+enum BlkTransport {
+    Mmio { base: usize },
+    Pci(super::pcie::VirtioPci),
+}
+
+impl BlkTransport {
+    fn status(&self) -> u32 {
+        match self {
+            Self::Mmio { base } => mmio32(*base, 0x070),
+            Self::Pci(pci) => bar_read8(pci.common_address() + 0x14) as u32,
+        }
+    }
+    fn set_status(&self, value: u32) {
+        match self {
+            Self::Mmio { base } => mmio32w(*base, 0x070, value),
+            Self::Pci(pci) => bar_write8(pci.common_address() + 0x14, value as u8),
+        }
+    }
+    fn device_features(&self, select: u32) -> u32 {
+        match self {
+            Self::Mmio { base } => {
+                mmio32w(*base, 0x014, select);
+                mmio32(*base, 0x010)
+            }
+            Self::Pci(pci) => {
+                bar_write32(pci.common_address(), select);
+                bar_read32(pci.common_address() + 4)
+            }
+        }
+    }
+    fn set_driver_features(&self, select: u32, value: u32) {
+        match self {
+            Self::Mmio { base } => {
+                mmio32w(*base, 0x024, select);
+                mmio32w(*base, 0x020, value);
+            }
+            Self::Pci(pci) => {
+                bar_write32(pci.common_address() + 8, select);
+                bar_write32(pci.common_address() + 12, value);
+            }
+        }
+    }
+    fn select_queue(&self, queue: u16) {
+        match self {
+            Self::Mmio { base } => mmio32w(*base, 0x030, queue as u32),
+            Self::Pci(pci) => bar_write16(pci.common_address() + 0x16, queue),
+        }
+    }
+    fn queue_size_max(&self) -> u32 {
+        match self {
+            Self::Mmio { base } => mmio32(*base, 0x034),
+            Self::Pci(pci) => bar_read16(pci.common_address() + 0x18) as u32,
+        }
+    }
+    fn set_queue_size(&self, size: u32) {
+        match self {
+            Self::Mmio { base } => mmio32w(*base, 0x038, size),
+            Self::Pci(pci) => bar_write16(pci.common_address() + 0x18, size as u16),
+        }
+    }
+    fn set_msix_none(&self) {
+        if let Self::Pci(pci) = self {
+            let common = pci.common_address();
+            bar_write16(common + 0x10, 0xffff); // config vector
+            bar_write16(common + 0x1a, 0xffff); // queue 0 vector
+        }
+    }
+    fn set_queue_addresses(&self, desc: u64, avail: u64, used: u64) {
+        match self {
+            Self::Mmio { base } => {
+                mmio32w(*base, 0x080, desc as u32);
+                mmio32w(*base, 0x084, (desc >> 32) as u32);
+                mmio32w(*base, 0x090, avail as u32);
+                mmio32w(*base, 0x094, (avail >> 32) as u32);
+                mmio32w(*base, 0x0a0, used as u32);
+                mmio32w(*base, 0x0a4, (used >> 32) as u32);
+            }
+            Self::Pci(pci) => {
+                let common = pci.common_address();
+                bar_write64(common + 0x20, desc);
+                bar_write64(common + 0x28, avail);
+                bar_write64(common + 0x30, used);
+            }
+        }
+    }
+    fn set_queue_ready(&self) {
+        match self {
+            Self::Mmio { base } => mmio32w(*base, 0x044, 1),
+            Self::Pci(pci) => bar_write16(pci.common_address() + 0x1c, 1),
+        }
+    }
+    fn notify(&self, queue: u16) {
+        match self {
+            Self::Mmio { base } => mmio32w(*base, 0x050, queue as u32),
+            Self::Pci(pci) => {
+                let offset = bar_read16(pci.common_address() + 0x1e);
+                bar_write16(pci.notify_address(offset), queue);
+            }
+        }
+    }
+    fn acknowledge_interrupt(&self) {
+        match self {
+            Self::Mmio { base } => {
+                let _ = mmio32(*base, 0x060);
+                mmio32w(*base, 0x064, 1);
+            }
+            Self::Pci(pci) => {
+                let _ = bar_read8(pci.isr_address());
+            }
+        }
+    }
+}
+
+/// A virtio block device with queue 0 configured. Only one instance may be
+/// active at a time because the request rings are static bring-up storage.
 pub(crate) struct VirtioBlk {
-    base: usize,
+    transport: BlkTransport,
     queue_size: u16,
 }
 
 impl VirtioBlk {
-    fn init(base: usize) -> Option<Self> {
-        if mmio32(base, 0x004) != 2 {
+    fn init(transport: BlkTransport) -> Option<Self> {
+        transport.set_status(0);
+        transport.set_status(1); // ACKNOWLEDGE
+        transport.set_status(1 | 2); // + DRIVER
+        let features_high = transport.device_features(1);
+        if features_high & 1 == 0 {
+            crate::serial_write("ginux: aarch64 virtio-blk VERSION_1 unavailable\r\n");
+            transport.set_status(128);
             return None;
         }
-        mmio32w(base, 0x070, 0);
-        mmio32w(base, 0x070, 1);
-        mmio32w(base, 0x070, 1 | 2);
-        mmio32w(base, 0x014, 1);
-        let features = mmio32(base, 0x010);
-        mmio32w(base, 0x024, 1);
-        mmio32w(base, 0x020, features & 1);
-        mmio32w(base, 0x014, 0);
-        let _features_low = mmio32(base, 0x010);
-        mmio32w(base, 0x024, 0);
-        mmio32w(base, 0x020, 0);
-        let mut status = 1u32 | 2 | 8;
-        mmio32w(base, 0x070, status);
-        if (mmio32(base, 0x070) & 8) == 0 {
+        transport.set_driver_features(1, 1); // VIRTIO_F_VERSION_1
+        let _features_low = transport.device_features(0);
+        transport.set_driver_features(0, 0);
+        let mut status = 1u32 | 2 | 8; // + FEATURES_OK
+        transport.set_status(status);
+        if transport.status() & 8 == 0 {
             crate::serial_write("ginux: aarch64 virtio-blk features not ok\r\n");
-            mmio32w(base, 0x070, 128);
+            transport.set_status(128);
             return None;
         }
-        status |= 4;
-        mmio32w(base, 0x070, status);
-        mmio32w(base, 0x030, 0);
-        let queue_max = mmio32(base, 0x034);
+        status |= 4; // DRIVER_OK
+        transport.set_status(status);
+        transport.select_queue(0);
+        let queue_max = transport.queue_size_max();
         if queue_max == 0 {
             crate::serial_write("ginux: aarch64 virtio-blk no queue\r\n");
             return None;
         }
         let queue_size = core::cmp::min(queue_max, 8) as u16;
-        mmio32w(base, 0x038, queue_size as u32);
+        transport.set_queue_size(queue_size as u32);
+        transport.set_msix_none();
         unsafe {
             BLK_USED.idx = 0;
             BLK_AVAIL.idx = 0;
@@ -439,15 +564,15 @@ impl VirtioBlk {
             let desc = core::ptr::addr_of!(BLK_DESC) as u64;
             let avail = core::ptr::addr_of!(BLK_AVAIL) as u64;
             let used = core::ptr::addr_of!(BLK_USED) as u64;
-            mmio32w(base, 0x080, desc as u32);
-            mmio32w(base, 0x084, (desc >> 32) as u32);
-            mmio32w(base, 0x090, avail as u32);
-            mmio32w(base, 0x094, (avail >> 32) as u32);
-            mmio32w(base, 0x0a0, used as u32);
-            mmio32w(base, 0x0a4, (used >> 32) as u32);
-            mmio32w(base, 0x044, 1);
+            transport.set_queue_addresses(desc, avail, used);
+            transport.set_queue_ready();
         }
-        Some(Self { base, queue_size })
+        Some(Self { transport, queue_size })
+    }
+
+    /// Resets the device so its queue stops referencing the shared rings.
+    fn reset(&mut self) {
+        self.transport.set_status(0);
     }
 
     /// Reads one 512-byte sector and returns true when the device reported
@@ -480,9 +605,10 @@ impl VirtioBlk {
             let target = BLK_AVAIL.idx.wrapping_add(1);
             BLK_AVAIL.idx = target;
             core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
-            mmio32w(self.base, 0x050, 0);
+            self.transport.notify(0);
             for _ in 0..10_000_000u32 {
                 if core::ptr::read_volatile(&BLK_USED.idx) == target {
+                    self.transport.acknowledge_interrupt();
                     if core::ptr::read_volatile(&BLK_STATUS[0]) != 0 {
                         return false;
                     }
@@ -492,7 +618,11 @@ impl VirtioBlk {
                 core::hint::spin_loop();
             }
         }
-        crate::serial_write("ginux: aarch64 virtio-blk timeout\r\n");
+        crate::serial_write("ginux: aarch64 virtio-blk timeout used=");
+        crate::serial_write_u64(unsafe { core::ptr::read_volatile(&BLK_USED.idx) } as u64);
+        crate::serial_write(" avail=");
+        crate::serial_write_u64(unsafe { BLK_AVAIL.idx } as u64);
+        crate::serial_write("\r\n");
         false
     }
 }
@@ -503,13 +633,13 @@ impl super::fat::SectorReader for VirtioBlk {
     }
 }
 
-fn find_block_device() -> Option<VirtioBlk> {
+fn mmio_block_device() -> Option<VirtioBlk> {
     const BASE0: usize = 0x0a00_0000;
     const STRIDE: usize = 0x200;
     for index in 0..32usize {
         let base = BASE0 + index * STRIDE;
         if mmio32(base, 0x000) == 0x7472_6976 && mmio32(base, 0x008) == 2 {
-            if let Some(device) = VirtioBlk::init(base) {
+            if let Some(device) = VirtioBlk::init(BlkTransport::Mmio { base }) {
                 return Some(device);
             }
         }
@@ -517,20 +647,42 @@ fn find_block_device() -> Option<VirtioBlk> {
     None
 }
 
+fn pci_block_device() -> Option<VirtioBlk> {
+    VirtioBlk::init(BlkTransport::Pci(super::pcie::find_virtio_block()?))
+}
+
 pub(crate) fn virtio_blk_smoke() -> bool {
-    let Some(mut device) = find_block_device() else {
+    let Some(mut device) = mmio_block_device() else {
         crate::serial_write("ginux: aarch64 virtio-blk not found\r\n");
         return false;
     };
     let mut data = [0u8; 512];
     let ok = device.read_block(0, &mut data);
+    device.reset();
     crate::serial_write("ginux: aarch64 virtio-blk status=");
     crate::serial_write_u64(if ok { 0 } else { 1 });
     crate::serial_write("\r\n");
     ok
 }
 
-/// Reads a short-named file from a FAT volume exposed as a virtio-mmio disk.
+fn read_fat_file<R: super::fat::SectorReader>(
+    reader: &mut R,
+    name: &[u8; 11],
+    output: &mut [u8],
+) -> Option<usize> {
+    let mut volume = super::fat::FatVolume::mount(reader)?;
+    crate::serial_write("ginux: aarch64 FAT type=");
+    crate::serial_write_u64(volume.fat_type() as u64);
+    crate::serial_write("\r\n");
+    let (cluster, size) = volume.find_file(reader, name)?;
+    if size as usize > output.len() {
+        return None;
+    }
+    volume.read_file(reader, cluster, size, output)
+}
+
+/// Reads a short-named file from the first FAT volume (virtio-mmio or
+/// virtio-pci) that contains it.
 pub(crate) fn load_file_from_fat_disk(name: &[u8; 11], output: &mut [u8]) -> Option<usize> {
     const BASE0: usize = 0x0a00_0000;
     const STRIDE: usize = 0x200;
@@ -539,19 +691,21 @@ pub(crate) fn load_file_from_fat_disk(name: &[u8; 11], output: &mut [u8]) -> Opt
         if mmio32(base, 0x000) != 0x7472_6976 || mmio32(base, 0x008) != 2 {
             continue;
         }
-        let Some(mut device) = VirtioBlk::init(base) else { continue; };
-        let Some(mut volume) = super::fat::FatVolume::mount(&mut device) else { continue; };
-        crate::serial_write("ginux: aarch64 FAT type=");
-        crate::serial_write_u64(volume.fat_type() as u64);
-        crate::serial_write("\r\n");
-        let Some((cluster, size)) = volume.find_file(&mut device, name) else {
-            continue;
-        };
-        if size as usize > output.len() {
-            return None;
+        let Some(mut device) = VirtioBlk::init(BlkTransport::Mmio { base }) else { continue; };
+        let result = read_fat_file(&mut device, name, output);
+        device.reset();
+        if let Some(length) = result {
+            crate::serial_write("ginux: aarch64 FAT transport=mmio\r\n");
+            return Some(length);
         }
-        let read = volume.read_file(&mut device, cluster, size, output)?;
-        return Some(read);
+    }
+    if let Some(mut device) = pci_block_device() {
+        let result = read_fat_file(&mut device, name, output);
+        device.reset();
+        if let Some(length) = result {
+            crate::serial_write("ginux: aarch64 FAT transport=pci\r\n");
+            return Some(length);
+        }
     }
     None
 }
