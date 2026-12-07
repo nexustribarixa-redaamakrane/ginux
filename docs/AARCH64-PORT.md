@@ -36,8 +36,10 @@ Linux-style strategy of keeping architecture-specific code under
   still uses coarse 1/2MB blocks.
 - **GICv2/GICv3**: distributor/CPU interface (v2) and redistributor/system
   registers (v3) initialized. Per-CPU redistributor stride 0x20000 used for
-  SGI/PPI on GICv3. GICv3 runtime validated in QEMU smoke. **ITS is not
-  implemented.**
+  SGI/PPI on GICv3. GICv3 runtime validated in QEMU smoke. The ITS command
+  queue is functional: MAPC/MAPD/MAPTI/INV/SYNC/INT commands are processed and
+  a translated LPI is delivered to and acknowledged by the CPU
+  (`ITS LPI OK`). MSI-X programming is not implemented yet.
 - **Timer**: ARM generic virtual timer (PPI 27) initialized at 100 Hz; IRQ
   observed. Scheduler preemption hook wired to the timer IRQ. Bring-up run
   queues validated in QEMU: a 3-thread kernel-thread round robin, a 2-thread
@@ -64,7 +66,8 @@ Linux-style strategy of keeping architecture-specific code under
 
 ## Known Limitations
 
-- **ITS not implemented** (GICv3 MSI/ITS).
+- **MSI/MSI-X not implemented**: the ITS translates and delivers LPIs, but
+  PCIe MSI-X vectors are not programmed and no device MSI is wired.
 - **Scheduler is bring-up grade**: the per-CPU round robin is AP-safe and
   preemptive, but it has no priorities, blocking/wait queues, or integration
   of EL0 threads into the shared run queue.
@@ -112,7 +115,7 @@ make test-aarch64-smoke
 
 ## Next Steps
 
-1. Implement GICv3 ITS (command queue, device/collection tables, LPI routing).
+1. Program PCIe MSI-X vectors on top of the working ITS/LPI path.
 2. Extend the AP-safe run queue with priorities, blocking/wait states, and
    EL0 thread integration.
 3. Harden MMU: finer-grained page mappings, W^X, UEFI memory attributes, MMIO split.

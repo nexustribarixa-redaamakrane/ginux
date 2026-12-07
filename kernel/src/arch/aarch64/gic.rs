@@ -13,6 +13,7 @@ const GICD_ISENABLER: usize = 0x100;
 const GICD_IGROUPR: usize = 0x080;
 const GICD_IPRIORITYR: usize = 0x400;
 const GICD_ITARGETSR: usize = 0x800;
+const GICD_ICACTIVER: usize = 0x380;
 
 const GICC_CTLR: usize = 0x000;
 const GICC_PMR: usize = 0x004;
@@ -26,6 +27,7 @@ const GICR_SGI_BASE: usize = 0x10000;
 const GICR_ISENABLER0: usize = GICR_SGI_BASE + 0x100;
 const GICR_IPRIORITYR: usize = GICR_SGI_BASE + 0x400;
 const GICR_IGROUPR0: usize = GICR_SGI_BASE + 0x080;
+const GICR_ICACTIVER0: usize = GICR_SGI_BASE + 0x380;
 
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static VERSION: AtomicU8 = AtomicU8::new(0); // 2 or 3
@@ -45,6 +47,9 @@ unsafe fn icc_pmr_el1_write(v: u64) { core::arch::asm!("msr icc_pmr_el1, {}", in
 unsafe fn icc_igrpen1_el1_write(v: u64) { core::arch::asm!("msr icc_igrpen1_el1, {}", in(reg) v, options(nostack, preserves_flags)); }
 unsafe fn icc_iar1_el1_read() -> u64 { let v: u64; core::arch::asm!("mrs {}, icc_iar1_el1", out(reg) v, options(nostack, preserves_flags)); v }
 unsafe fn icc_eoir1_el1_write(v: u64) { core::arch::asm!("msr icc_eoir1_el1, {}", in(reg) v, options(nostack, preserves_flags)); }
+unsafe fn icc_ap0r0_write(v: u64) { core::arch::asm!("msr icc_ap0r0_el1, {}", in(reg) v, options(nostack, preserves_flags)); }
+unsafe fn icc_ap1r0_write(v: u64) { core::arch::asm!("msr icc_ap1r0_el1, {}", in(reg) v, options(nostack, preserves_flags)); }
+unsafe fn icc_ctlr_el1_write(v: u64) { core::arch::asm!("msr icc_ctlr_el1, {}", in(reg) v, options(nostack, preserves_flags)); }
 
 unsafe fn init_gicv3() -> bool {
     // Wake redistributor 0
@@ -82,8 +87,16 @@ unsafe fn init_gicv3() -> bool {
         mmio_write32(GICR_BASE, reg, v);
     }
 
+    // Drop any active state inherited from firmware so a stale active
+    // priority cannot block new interrupts.
+    for i in 0..it_lines {
+        gicd_write(GICD_ICACTIVER + i * 4, 0xffff_ffff);
+    }
     gicd_write(GICD_CTLR, 2); // EnableGrp1NS
     icc_sre_el1_write(1);
+    icc_ctlr_el1_write(0); // EOImode=0, no common binary point
+    icc_ap0r0_write(0);
+    icc_ap1r0_write(0);
     icc_pmr_el1_write(0xff);
     icc_igrpen1_el1_write(1);
     true
@@ -130,6 +143,7 @@ unsafe fn init_gicv3_cpu() {
         core::hint::spin_loop();
     }
     mmio_write32(base, GICR_IGROUPR0, 0xffff_ffff);
+    mmio_write32(base, GICR_ICACTIVER0, 0xffff_ffff);
     for i in 0..32u32 {
         let reg = GICR_IPRIORITYR + ((i as usize / 4) * 4);
         let shift = (i % 4) * 8;
@@ -178,6 +192,9 @@ pub(crate) fn init() -> bool {
             init_gicv2()
         };
         if ok {
+            // The distributor and CPU interface are usable before the ITS
+            // self-test, which needs to acknowledge a real LPI.
+            INITIALIZED.store(true, Ordering::Release);
             if gicv3() {
                 // QEMU virt GICv3 commonly exposes ITS at 0x0808_0000.
                 let its_typer = mmio_read32(0x0808_0000, 0x0008);
@@ -190,7 +207,6 @@ pub(crate) fn init() -> bool {
                     init_its();
                 }
             }
-            INITIALIZED.store(true, Ordering::Release);
         }
         ok
     }
@@ -216,23 +232,63 @@ pub(crate) fn enable_irq(irq: u32) {
 
 pub(crate) fn acknowledge() -> u32 {
     if !INITIALIZED.load(Ordering::Acquire) { return 1023; }
-    unsafe { if gicv3() { icc_iar1_el1_read() as u32 & 0x3ff } else { gicc_read(GICC_IAR) & 0x3ff } }
+    unsafe {
+        if gicv3() {
+            icc_iar1_el1_read() as u32 & 0x00ff_ffff
+        } else {
+            gicc_read(GICC_IAR) & 0x3ff
+        }
+    }
 }
 
 pub(crate) fn end_of_interrupt(irq: u32) {
     if !INITIALIZED.load(Ordering::Acquire) { return; }
-    unsafe { if gicv3() { icc_eoir1_el1_write((irq & 0x3ff) as u64); } else { gicc_write(GICC_EOIR, irq & 0x3ff); } }
+    unsafe {
+        if gicv3() {
+            icc_eoir1_el1_write((irq & 0x00ff_ffff) as u64);
+        } else {
+            gicc_write(GICC_EOIR, irq & 0x3ff);
+        }
+    }
 }
 
 pub(crate) fn version() -> u8 { VERSION.load(Ordering::Acquire) }
 
+#[derive(Clone, Copy)]
 #[repr(C, align(4096))]
 struct ItsPage([u8; 4096]);
 static mut ITS_CMDQ: ItsPage = ItsPage([0; 4096]);
 static mut ITS_DEVTAB: ItsPage = ItsPage([0; 4096]);
 static mut ITS_COLLECT: ItsPage = ItsPage([0; 4096]);
-static mut LPI_PROP: ItsPage = ItsPage([0; 4096]);
-static mut LPI_PEND: ItsPage = ItsPage([0; 4096]);
+// IDbits=13 => 16KB LPI configuration table.
+static mut LPI_PROP: [ItsPage; 4] = [ItsPage([0; 4096]); 4];
+// GICR_PENDBASER addresses the pending table at 64KB granularity, so the
+// table lives in oversized storage and is aligned at runtime.
+#[repr(C, align(4096))]
+struct LpiPendingStorage([u8; 65536 + 4096]);
+static mut LPI_PEND_STORAGE: LpiPendingStorage = LpiPendingStorage([0; 65536 + 4096]);
+
+fn lpi_pending_address() -> usize {
+    let base = core::ptr::addr_of!(LPI_PEND_STORAGE) as usize;
+    (base + 65535) & !65535
+}
+static mut ITS_ITT: ItsPage = ItsPage([0; 4096]);
+
+static ITS_LPI_COUNT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static ITS_LPI_LAST: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn record_lpi(irq: u32) {
+    ITS_LPI_LAST.store(irq as u64, Ordering::Relaxed);
+    ITS_LPI_COUNT.fetch_add(1, Ordering::Relaxed);
+}
+
+pub(crate) fn lpi_count() -> u64 {
+    ITS_LPI_COUNT.load(Ordering::Relaxed)
+}
+
+pub(crate) fn lpi_last() -> u64 {
+    ITS_LPI_LAST.load(Ordering::Relaxed)
+}
 
 unsafe fn its_write64(base: usize, off: usize, v: u64) {
     mmio_write32(base, off, v as u32);
@@ -245,22 +301,23 @@ unsafe fn its_read64(base: usize, off: usize) -> u64 {
 unsafe fn init_lpi_tables() {
     // Configure redistributor 0 LPI tables (PROPBASER/PENDBASER) then enable LPIs.
     let rd = GICR_BASE;
-    let prop = core::ptr::addr_of!(LPI_PROP) as u64;
-    let pend = core::ptr::addr_of!(LPI_PEND) as u64;
+    let prop = core::ptr::addr_of!(LPI_PROP[0]) as u64;
+    let pend = lpi_pending_address() as u64;
     // PROPBASER: PA + InnerShareable + WBWA + IDbits=13 (14 bits => 16K IDs, but 4K page is enough for minimal)
     let mut propbaser: u64 = prop & 0x000F_FFFF_FFFF_F000;
     propbaser |= 0x7 << 7; // InnerCache WBWA
     propbaser |= 1 << 10;  // InnerShareable
-    propbaser |= 13;       // IDbits (13 => 14 bits)
+    propbaser |= 13;       // IDbits: 14 bits => 16KB config table
     its_write64(rd, 0x0070, propbaser); // GICR_PROPBASER
     let mut pendbaser: u64 = pend & 0x000F_FFFF_FFFF_F000;
     pendbaser |= 0x7 << 7;
     pendbaser |= 1 << 10;
     its_write64(rd, 0x0078, pendbaser); // GICR_PENDBASER
 
-    // Default priority/enabled for LPI 8192
-    let lpi_cfg = core::ptr::addr_of_mut!(LPI_PROP) as *mut u8;
-    core::ptr::write_volatile(lpi_cfg.add(8192 - 8192), 0xA0 | 1); // priority + enable
+    // Priority + enabled for LPI 8192 and 8193.
+    let lpi_cfg = core::ptr::addr_of_mut!(LPI_PROP[0]) as *mut u8;
+    core::ptr::write_volatile(lpi_cfg, 0xA0 | 1);
+    core::ptr::write_volatile(lpi_cfg.add(1), 0xA0 | 1);
 
     // Enable LPIs: GICR_CTLR.EnableLPIs bit 0
     let ctlr = mmio_read32(rd, GICR_CTLR);
@@ -291,8 +348,8 @@ unsafe fn init_its() {
     const ITS: usize = 0x0808_0000;
     const GITS_CTLR: usize = 0x0000;
     const GITS_CBASER: usize = 0x0080;
-    const GITS_CREADR: usize = 0x0088;
-    const GITS_CWRITER: usize = 0x0090;
+    const GITS_CWRITER: usize = 0x0088;
+    const GITS_CREADR: usize = 0x0090;
     const GITS_BASER0: usize = 0x0100;
     const GITS_BASER1: usize = 0x0108;
 
@@ -331,7 +388,6 @@ unsafe fn init_its() {
     cbaser |= 0u64 << 59; // OuterCache
     cbaser |= 0; // size pages-1
     its_write64(ITS, GITS_CBASER, cbaser);
-    its_write64(ITS, GITS_CREADR, 0);
     its_write64(ITS, GITS_CWRITER, 0);
     for _ in 0..100000 { if (mmio_read32(ITS, GITS_CTLR) & (1<<31)) == 0 { break; } core::hint::spin_loop(); }
 
@@ -350,33 +406,89 @@ unsafe fn init_its() {
     crate::serial_write_u64(cb);
     crate::serial_write("\r\n");
 
-    // SYNC: RDbase may be physical redistributor address (PTA) or PE number.
     let typer = its_read64(ITS, 0x0008); // GITS_TYPER
-    let pta = (typer >> 19) & 1;
-    let gicr_typer = its_read64(GICR_BASE, 0x0008);
-    let pe_num = (gicr_typer >> 8) & 0xffff; // Processor_Number
-    let rdbase = if pta == 1 { (GICR_BASE as u64) >> 16 } else { pe_num };
-    its_cmd_write(0, 0x05, 0, rdbase << 16, 0);
+    let devid: u64 = 0x08; // PCIe requester id for bus 0, device 1, function 0
+    let itt = core::ptr::addr_of!(ITS_ITT) as u64;
+    let lpi: u64 = 8193;
+    let mut cmd = 0usize;
+    // MAPC: collection 0 targets CPU0. QEMU interprets the RDbase low 16 bits
+    // as the PE number even when GITS_TYPER.Physical is set.
+    its_cmd_write(cmd, 0x09, 0, 1u64 << 63, 0);
+    cmd += 1;
+    // MAPD: device 0x08 with two event IDs backed by a flat ITT.
+    its_cmd_write(
+        cmd,
+        0x08 | (devid << 32),
+        1,
+        (1u64 << 63) | (itt & 0x0000_0fff_ffff_ff00),
+        0,
+    );
+    cmd += 1;
+    // MAPTI: event 0 -> LPI 8193 in collection 0.
+    its_cmd_write(cmd, 0x0a | (devid << 32), lpi << 32, 0, 0);
+    cmd += 1;
+    // INV: drop cached translations for the event.
+    its_cmd_write(cmd, 0x0c | (devid << 32), 0, 0, 0);
+    cmd += 1;
+    // SYNC: wait for the configuration commands.
+    its_cmd_write(cmd, 0x05, 0, 0, 0);
+    cmd += 1;
     core::arch::asm!("dsb ishst", options(nostack, preserves_flags));
-    its_write64(ITS, GITS_CWRITER, 32);
-    for _ in 0..2_000_000u32 {
-        if (its_read64(ITS, GITS_CREADR) as u32) == 32 { break; }
+    its_write64(ITS, GITS_CWRITER, (cmd * 32) as u64);
+    for _ in 0..100_000u32 {
+        if (its_read64(ITS, GITS_CREADR) as u32) == (cmd * 32) as u32 {
+            break;
+        }
         core::hint::spin_loop();
     }
+    let setup_creadr = its_read64(ITS, GITS_CREADR) as u32;
+
+    // INT: inject event 0; the ITS must translate it to LPI 8193 and signal
+    // the CPU interface.
+    its_cmd_write(cmd, 0x03 | (devid << 32), 0, 0, 0);
+    cmd += 1;
+    its_cmd_write(cmd, 0x05, 0, 0, 0);
+    cmd += 1;
+    core::arch::asm!("dsb ishst", options(nostack, preserves_flags));
+    its_write64(ITS, GITS_CWRITER, (cmd * 32) as u64);
+    for _ in 0..100_000u32 {
+        if (its_read64(ITS, GITS_CREADR) as u32) == (cmd * 32) as u32 {
+            break;
+        }
+        core::hint::spin_loop();
+    }
+    // The LPI can only be taken with IRQs unmasked; the timer enables them
+    // later, so open the window here for the delivery proof.
+    core::arch::asm!("msr daifclr, #2", options(nomem, nostack, preserves_flags));
     let creadr = its_read64(ITS, GITS_CREADR) as u32;
     let cwriter = its_read64(ITS, GITS_CWRITER) as u32;
+    for _ in 0..100_000u32 {
+        if lpi_count() > 0 {
+            break;
+        }
+        core::hint::spin_loop();
+    }
     let ctlr2 = mmio_read32(ITS, GITS_CTLR);
     crate::serial_write("ginux: aarch64 ITS cwriter=");
     crate::serial_write_u64(cwriter as u64);
     crate::serial_write(" creadr=");
     crate::serial_write_u64(creadr as u64);
+    crate::serial_write(" setup_creadr=");
+    crate::serial_write_u64(setup_creadr as u64);
     crate::serial_write(" ctlr2=");
     crate::serial_write_u64(ctlr2 as u64);
-    crate::serial_write(" pta=");
-    crate::serial_write_u64(pta);
     crate::serial_write(" typer=");
     crate::serial_write_u64(typer);
+    crate::serial_write(" lpi_count=");
+    crate::serial_write_u64(lpi_count());
+    crate::serial_write(" lpi_last=");
+    crate::serial_write_u64(lpi_last());
     crate::serial_write("\r\n");
+    if lpi_count() > 0 {
+        crate::serial_write("ginux: aarch64 ITS LPI OK\r\n");
+    } else {
+        crate::serial_write("ginux: aarch64 ITS LPI FAIL\r\n");
+    }
 }
 
 unsafe fn mmio32_set(base: usize, off: usize, bits: u32) {
