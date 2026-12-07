@@ -33,10 +33,11 @@ Linux-style strategy of keeping architecture-specific code under
   implemented.**
 - **Timer**: ARM generic virtual timer (PPI 27) initialized at 100 Hz; IRQ
   observed. Scheduler preemption hook wired to the timer IRQ. Bring-up run
-  queues validated in QEMU: a 3-thread kernel-thread round robin and a 2-thread
+  queues validated in QEMU: a 3-thread kernel-thread round robin, a 2-thread
   EL0 round robin with SP_EL0/frame switching (`user preempt OK`, both threads
-  observe the other progressing while still looping). A general AP-safe
-  scheduler for arbitrary threads is still incomplete.
+  observe the other progressing while still looping), and an AP-safe per-CPU
+  scheduler (`smp sched OK`) that switches kernel threads on both CPUs under
+  an IRQ-masking spin lock and retires them through SVC exit.
 - **SMP**: PSCI CPU_ON bring-up for APs, AP MMU enable from BSP kernel root,
   per-CPU GIC/timer init, and SMP online=2 validated in QEMU smoke. The AP
   publishes the online count before its ready flag so the BSP count is exact.
@@ -55,9 +56,9 @@ Linux-style strategy of keeping architecture-specific code under
 ## Known Limitations
 
 - **ITS not implemented** (GICv3 MSI/ITS).
-- **Scheduler preemption partially integrated**: BSP-only bring-up run queues
-  preempt kernel threads and EL0 threads on the timer IRQ, but there is no
-  general AP-safe scheduler for arbitrary kernel/user threads.
+- **Scheduler is bring-up grade**: the per-CPU round robin is AP-safe and
+  preemptive, but it has no priorities, blocking/wait queues, or integration
+  of EL0 threads into the shared run queue.
 - **EL2 boot**: trampoline exists but EL2 boot is not runtime-validated in smoke.
 - **MMU hardening incomplete**: coarse 1GB blocks above 1GB, W^X not fully
   enforced, UEFI memory-type attributes not fully enforced.
@@ -99,8 +100,8 @@ make test-aarch64-smoke
 ## Next Steps
 
 1. Implement GICv3 ITS (command queue, device/collection tables, LPI routing).
-2. Replace the BSP bring-up run queues with a general AP-safe scheduler for
-   arbitrary kernel and user threads.
+2. Extend the AP-safe run queue with priorities, blocking/wait states, and
+   EL0 thread integration.
 3. Harden MMU: finer-grained page mappings, W^X, UEFI memory attributes, MMIO split.
 4. Expand AArch64 Linux ABI/syscall coverage beyond the static ELF64 test binary
    (process model, file descriptors, exceptions/signals, dynamic linking).

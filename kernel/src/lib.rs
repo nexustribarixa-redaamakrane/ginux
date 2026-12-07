@@ -564,6 +564,37 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         }
     }
 
+    // AP-safe per-CPU scheduler: one kernel worker pinned to each CPU,
+    // switched by that CPU's timer IRQ and retired through SVC exit.
+    if scheduler::aarch64_start_smp_scheduler_demo() {
+        let mut finished = false;
+        for _ in 0..400_000_000u32 {
+            if scheduler::aarch64_smp_demo_finished() {
+                finished = true;
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        let (work0, work1, switches0, switches1) = scheduler::aarch64_smp_demo_results();
+        scheduler::aarch64_stop_smp_scheduler_demo();
+        serial_write("ginux: aarch64 smp sched work0=");
+        serial_write_u64(work0);
+        serial_write(" work1=");
+        serial_write_u64(work1);
+        serial_write(" switches0=");
+        serial_write_u64(switches0);
+        serial_write(" switches1=");
+        serial_write_u64(switches1);
+        serial_write("\r\n");
+        if finished && work0 > 0 && work1 > 0 && switches0 > 0 && switches1 > 0 {
+            serial_write("ginux: aarch64 smp sched OK\r\n");
+        } else {
+            serial_write("ginux: aarch64 smp sched FAIL\r\n");
+        }
+    } else {
+        serial_write("ginux: aarch64 smp sched unavailable\r\n");
+    }
+
 serial_write("ginux: aarch64 bring-up reached idle loop\r\n");
     loop {
         core::hint::spin_loop();

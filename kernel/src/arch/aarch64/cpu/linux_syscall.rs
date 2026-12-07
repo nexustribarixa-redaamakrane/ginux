@@ -122,6 +122,10 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
             crate::serial_write("ginux: aarch64 userspace exited\r\n");
             loop { core::hint::spin_loop(); }
         }
+        crate::scheduler::A64S_THREAD_EXIT => {
+            crate::scheduler::aarch64_thread_exit(frame);
+            return;
+        }
         SYS_GETPID | SYS_GETTID => 1,
         SYS_BRK => syscall_brk(a0),
         SYS_MMAP => syscall_mmap(a0, a1, a2, a3, a4, a5),

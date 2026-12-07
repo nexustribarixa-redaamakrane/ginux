@@ -362,7 +362,13 @@ pub(crate) fn domain_uses_published_rootfs(_slot: usize) -> bool { false }
 pub(crate) fn execute_auxiliary(_entry: usize, _stack: usize, _console_handle: u64, _domain_id: u64, _service_identity: u64) {}
 pub(crate) fn execute_packet_consumer(_entry: usize, _stack: usize, _packet_handle: u64, _expected_sequence: u64, _more_pending: bool, _domain_id: u64, _service_identity: u64) {}
 
-pub(crate) fn current_cpu_index() -> usize { 0 }
+pub(crate) fn current_cpu_index() -> usize {
+    let mpidr: u64;
+    unsafe {
+        core::arch::asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nomem, nostack, preserves_flags));
+    }
+    (mpidr & 0xff) as usize
+}
 pub(crate) fn stack_guard_pages() -> [usize; 0] { [] }
 
 pub(crate) fn install() -> bool { architecture::install() }

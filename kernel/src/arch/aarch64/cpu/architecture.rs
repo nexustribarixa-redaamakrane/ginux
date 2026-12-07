@@ -158,6 +158,7 @@ pub extern "C" fn ginux_aarch64_irq_handler(frame: &mut ExceptionFrame) {
         crate::arch::current::timer::handle_irq();
         crate::scheduler::aarch64_timer_preempt(frame);
         crate::scheduler::aarch64_user_preempt(frame);
+        crate::scheduler::aarch64_schedule(frame);
     }
     crate::arch::current::gic::end_of_interrupt(irq);
 }
