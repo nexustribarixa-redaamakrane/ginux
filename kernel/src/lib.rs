@@ -252,6 +252,10 @@ pub unsafe extern "C" fn kernel_entry(boot_info: *const BootInfo) -> ! {
 
 #[cfg(target_arch = "aarch64")]
 unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
+    // Make early serial diagnostics (including exception reports) visible.
+    HOST_CONTROL
+        .operator_console_ready
+        .store(true, core::sync::atomic::Ordering::Release);
     arch::current::cpu::architecture::install();
 
     if boot_info.is_null() {
@@ -269,9 +273,6 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         Err(_) => { loop { core::hint::spin_loop(); } }
     }
 
-    HOST_CONTROL
-        .operator_console_ready
-        .store(true, core::sync::atomic::Ordering::Release);
     serial_init();
     serial_write("ginux: aarch64 kernel entered\r\n");
     let el = arch::current::cpu::architecture::current_el();
@@ -284,6 +285,29 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         serial_write("ginux: aarch64 PCIe ECAM discovered\r\n");
     } else {
         serial_write("ginux: aarch64 PCIe ECAM unavailable\r\n");
+    }
+    if let Some(image) = unsafe { crate::pe::inspect(boot_info.image_base, boot_info.image_size) } {
+        serial_write("ginux: aarch64 W^X image sections=");
+        serial_write_u64(image.sections as u64);
+        serial_write(" exec=");
+        serial_write_u64(image.executable_sections as u64);
+        serial_write(" write=");
+        serial_write_u64(image.writable_sections as u64);
+        serial_write("\r\n");
+        if arch::current::paging::verify_image_wx(&image) {
+            serial_write("ginux: aarch64 W^X page-table OK\r\n");
+        } else {
+            serial_write("ginux: aarch64 W^X page-table FAIL\r\n");
+        }
+        // The PE header page is read-only and never executed.
+        let target = image.image_range().0 + 0x100;
+        if arch::current::paging::verify_read_only_fault(target) {
+            serial_write("ginux: aarch64 W^X write fault OK\r\n");
+        } else {
+            serial_write("ginux: aarch64 W^X write fault FAIL\r\n");
+        }
+    } else {
+        serial_write("ginux: aarch64 W^X image unavailable\r\n");
     }
 
     if arch::current::gic::init() {

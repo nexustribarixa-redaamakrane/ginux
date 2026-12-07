@@ -42,6 +42,8 @@ check_log() {
   grep -q "ginux: aarch64 MMU/paging initialized" "$log"
   grep -q "ginux: aarch64 GIC initialized version=$gicver" "$log"
   grep -q "ginux: aarch64 timer IRQ observed" "$log"
+  grep -q "ginux: aarch64 W^X page-table OK" "$log"
+  grep -q "ginux: aarch64 W^X write fault OK" "$log"
   grep -q "ginux: aarch64 virtio-mmio slot=" "$log"
   grep -q "ginux: aarch64 virtio-mmio devices=" "$log"
   grep -q "ginux: aarch64 virtio-rng OK" "$log"

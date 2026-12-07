@@ -1,5 +1,5 @@
 use crate::BootInfo;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub(crate) const INITIAL_IDENTITY_LIMIT: usize = 1usize << 32;
 pub(crate) const DIRECT_MAP_BASE: usize = 0xffff_8000_0000_0000;
@@ -38,6 +38,14 @@ static mut L2_HIGH_1: PageTable = PageTable::empty();  // 1GB..2GB direct map
 static mut L2_ID_2: PageTable = PageTable::empty();    // 2GB..3GB identity (RAM)
 static mut L2_HIGH_2: PageTable = PageTable::empty();  // 2GB..3GB direct map
 static mut L1_ID_1: PageTable = PageTable::empty();    // 512GB..1TB identity (PCIe high MMIO)
+static mut L2_ID_3: PageTable = PageTable::empty();    // 3GB..4GB identity when the image is split
+const MAX_IMAGE_L3: usize = 8;
+static mut L3_ID_IMAGE: [PageTable; MAX_IMAGE_L3] = [PageTable::empty(); MAX_IMAGE_L3];
+static IMAGE_L3_FIRST_2MB: AtomicU64 = AtomicU64::new(0);
+static IMAGE_L3_COUNT: AtomicU64 = AtomicU64::new(0);
+static IMAGE_WX_ACTIVE: AtomicBool = AtomicBool::new(false);
+static EXPECT_FAULT_ADDRESS: AtomicU64 = AtomicU64::new(0);
+static FAULT_OBSERVED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct MmioMapping {
@@ -115,14 +123,22 @@ struct UefiMemDesc {
     attr: u64,
 }
 
-unsafe fn uefi_region_attrs(boot_info: &BootInfo, pa_start: u64, pa_end: u64) -> (bool /*normal*/, bool /*xp*/) {
+const EFI_MEMORY_XP: u64 = 0x0000_0000_0000_4000;
+const EFI_MEMORY_RO: u64 = 0x0000_0000_0002_0000;
+
+unsafe fn uefi_region_attrs(
+    boot_info: &BootInfo,
+    pa_start: u64,
+    pa_end: u64,
+) -> (bool /*normal*/, bool /*xp*/, bool /*ro*/) {
     if boot_info.memory_map.is_null() || boot_info.memory_map_size == 0 || boot_info.memory_descriptor_size < core::mem::size_of::<UefiMemDesc>() {
-        return (!is_device_region(pa_start), is_device_region(pa_start));
+        return (!is_device_region(pa_start), is_device_region(pa_start), false);
     }
     let count = boot_info.memory_map_size / boot_info.memory_descriptor_size;
     let mut saw = false;
     let mut normal = true;
     let mut xp = true;
+    let mut ro = true;
     for i in 0..count {
         let p = boot_info.memory_map.add(i * boot_info.memory_descriptor_size) as *const UefiMemDesc;
         let d = core::ptr::read_unaligned(p);
@@ -134,15 +150,20 @@ unsafe fn uefi_region_attrs(boot_info: &BootInfo, pa_start: u64, pa_end: u64) ->
         let ty = d.ty;
         let is_mmio = ty == 11 || ty == 12 || ty == 13 || ty == 0;
         if is_mmio { normal = false; }
-        // EFI_MEMORY_XP = 0x4000_0000_0000_0000
-        let has_xp = (d.attr & 0x4000_0000_0000_0000u64) != 0;
-        if !has_xp { xp = false; }
+        if d.attr & EFI_MEMORY_XP == 0 { xp = false; }
+        if d.attr & EFI_MEMORY_RO == 0 { ro = false; }
     }
-    if !saw { return (!is_device_region(pa_start), is_device_region(pa_start)); }
-    (normal, xp)
+    if !saw { return (!is_device_region(pa_start), is_device_region(pa_start), false); }
+    (normal, xp, ro && normal)
 }
 
-unsafe fn init_tables(max_pa: u64, image_base: u64, image_size: u64, boot_info: &BootInfo) {
+unsafe fn init_tables(
+    max_pa: u64,
+    image_base: u64,
+    image_size: u64,
+    boot_info: &BootInfo,
+    image: Option<&crate::pe::ImageSummary>,
+) {
     let image_start = image_base & !((2 * 1024 * 1024) - 1);
     let image_end = (image_base.saturating_add(image_size).saturating_add((2 * 1024 * 1024) - 1)) & !((2 * 1024 * 1024) - 1);
     let l0 = &mut *core::ptr::addr_of_mut!(L0);
@@ -204,17 +225,19 @@ unsafe fn init_tables(max_pa: u64, image_base: u64, image_size: u64, boot_info: 
             let pa = ((l1_index as u64) << 30) + i * (2 * 1024 * 1024);
             if pa >= max_pa { break; }
             let pa_end = pa + (2 * 1024 * 1024);
-            let (normal, xp) = uefi_region_attrs(boot_info, pa, pa_end);
+            let (normal, _xp, ro) = uefi_region_attrs(boot_info, pa, pa_end);
             let in_image = pa >= image_start && pa < image_end;
-            let attr_base = BLOCK_2M | PTE_SH_INNER | PTE_AP_RW_EL1 | if normal { PTE_ATTR_NORMAL } else { PTE_ATTR_DEVICE };
-            let mut id_attr = attr_base | PTE_UXN | PTE_PXN;
-            if in_image {
-                // Kernel image mapped executable for bring-up; non-exec if UEFI says XP and not image.
-                id_attr = attr_base; // EL1 executable, RW (bring-up)
-            } else if !xp && normal {
-                // UEFI did not mark XP: keep NX by default for safety.
-                id_attr = attr_base | PTE_UXN | PTE_PXN;
-            }
+            let ap = if ro && !in_image { PTE_AP_RO } else { PTE_AP_RW_EL1 };
+            let attr_base = BLOCK_2M
+                | PTE_SH_INNER
+                | ap
+                | if normal { PTE_ATTR_NORMAL } else { PTE_ATTR_DEVICE };
+            let id_attr = if in_image {
+                // The image range is refined to 4KB pages with a W^X split.
+                attr_base | PTE_UXN
+            } else {
+                attr_base | PTE_UXN | PTE_PXN
+            };
             l2_id.0[i as usize] = pa | id_attr;
             l2_high.0[i as usize] = pa | attr_base | PTE_UXN | PTE_PXN;
         }
@@ -224,9 +247,109 @@ unsafe fn init_tables(max_pa: u64, image_base: u64, image_size: u64, boot_info: 
     let limit_gb = ((max_pa.saturating_add((1u64 << 30) - 1)) >> 30).min(512).max(3);
     for i in 3..limit_gb {
         let pa = i << 30;
-        let attr = PTE_VALID | PTE_AF | PTE_SH_INNER | PTE_AP_RW_EL1 | PTE_ATTR_NORMAL | PTE_UXN;
+        let (normal, _xp, ro) = uefi_region_attrs(boot_info, pa, pa + (1u64 << 30));
+        let ap = if ro { PTE_AP_RO } else { PTE_AP_RW_EL1 };
+        let attr = PTE_VALID
+            | PTE_AF
+            | PTE_SH_INNER
+            | ap
+            | if normal { PTE_ATTR_NORMAL } else { PTE_ATTR_DEVICE }
+            | PTE_UXN
+            | PTE_PXN;
         l1_id.0[i as usize] = pa | attr;
-        l1_high.0[i as usize] = pa | attr | PTE_PXN;
+        l1_high.0[i as usize] = pa | attr;
+    }
+
+    if let Some(image) = image {
+        install_image_wx(image, boot_info);
+    }
+}
+
+/// Refines the kernel image's 2MB blocks into 4KB pages: executable sections
+/// become read-only+executable, writable sections read-write+non-executable,
+/// and everything else in the image read-only+non-executable.
+unsafe fn install_image_wx(image: &crate::pe::ImageSummary, boot_info: &BootInfo) {
+    let (image_start, image_end) = image.image_range();
+    let first_2mb = (image_start >> 21) as u64;
+    let last_2mb = ((image_end + (1 << 21) - 1) >> 21) as u64;
+    if last_2mb <= first_2mb || last_2mb - first_2mb > MAX_IMAGE_L3 as u64 {
+        return;
+    }
+    let gigabyte = (image_start >> 30) as usize;
+    if ((last_2mb - 1) >> 9) as usize != gigabyte {
+        return; // image crosses a 1GB boundary: not supported
+    }
+    let l2: &mut PageTable = match gigabyte {
+        0 => &mut *core::ptr::addr_of_mut!(L2_ID_0),
+        1 => &mut *core::ptr::addr_of_mut!(L2_ID_1),
+        2 => &mut *core::ptr::addr_of_mut!(L2_ID_2),
+        3 => {
+            let l1_id = &mut *core::ptr::addr_of_mut!(L1_ID);
+            let table = &mut *core::ptr::addr_of_mut!(L2_ID_3);
+            for i in 0..PAGE_TABLE_ENTRIES {
+                let pa = ((gigabyte as u64) << 30) + (i as u64) * (2 << 20);
+                let (normal, _xp, ro) = uefi_region_attrs(boot_info, pa, pa + (2 << 20));
+                let ap = if ro { PTE_AP_RO } else { PTE_AP_RW_EL1 };
+                table.0[i] = pa
+                    | BLOCK_2M
+                    | PTE_SH_INNER
+                    | ap
+                    | if normal { PTE_ATTR_NORMAL } else { PTE_ATTR_DEVICE }
+                    | PTE_UXN
+                    | PTE_PXN;
+            }
+            l1_id.0[gigabyte] = table_addr(table) | PTE_VALID | PTE_TABLE;
+            table
+        }
+        _ => return,
+    };
+
+    for region in first_2mb..last_2mb {
+        let l3_index = (region - first_2mb) as usize;
+        let l3 = &mut *core::ptr::addr_of_mut!(L3_ID_IMAGE[l3_index]);
+        let base = region << 21;
+        for page in 0..PAGE_TABLE_ENTRIES {
+            let pa = base + (page as u64) * PAGE_SIZE as u64;
+            let inside = pa >= image_start as u64 && pa < image_end as u64;
+            let mut ap = PTE_AP_RW_EL1;
+            let mut pxn = PTE_PXN;
+            if inside {
+                let executable = image
+                    .executable_ranges()
+                    .iter()
+                    .any(|&(start, end)| pa >= start as u64 && (pa as usize) < end);
+                let writable = image
+                    .writable_ranges()
+                    .iter()
+                    .any(|&(start, end)| pa >= start as u64 && (pa as usize) < end);
+                if executable {
+                    ap = PTE_AP_RO;
+                    pxn = 0;
+                } else if writable {
+                    ap = PTE_AP_RW_EL1;
+                } else {
+                    ap = PTE_AP_RO;
+                }
+            }
+            // At the last level the descriptor type is 0b11 (page).
+            l3.0[page] = pa
+                | PTE_VALID
+                | PTE_TABLE
+                | PTE_AF
+                | PTE_SH_INNER
+                | ap
+                | PTE_ATTR_NORMAL
+                | pxn
+                | PTE_UXN;
+        }
+        l2.0[(region as usize) & (PAGE_TABLE_ENTRIES - 1)] = table_addr(l3) | PTE_VALID | PTE_TABLE;
+    }
+    IMAGE_L3_FIRST_2MB.store(first_2mb, Ordering::Release);
+    IMAGE_L3_COUNT.store(last_2mb - first_2mb, Ordering::Release);
+    IMAGE_WX_ACTIVE.store(true, Ordering::Release);
+    clean_table(l2);
+    for index in 0..(last_2mb - first_2mb) as usize {
+        clean_table(&*core::ptr::addr_of!(L3_ID_IMAGE[index]));
     }
 }
 
@@ -256,7 +379,16 @@ pub(crate) fn install_initial_identity_map(
 ) -> Result<InitialMmioMappings, PagingError> {
     let max_pa = max_phys_from_bootinfo(boot_info);
     IDENTITY_LIMIT_BYTES.store(max_pa, Ordering::Release);
-    unsafe { init_tables(max_pa, boot_info.image_base as u64, boot_info.image_size as u64, boot_info); }
+    let image = unsafe { crate::pe::inspect(boot_info.image_base, boot_info.image_size) };
+    unsafe {
+        init_tables(
+            max_pa,
+            boot_info.image_base as u64,
+            boot_info.image_size as u64,
+            boot_info,
+            image.as_ref(),
+        );
+    }
     unsafe {
         clean_table(&*core::ptr::addr_of!(L0));
         clean_table(&*core::ptr::addr_of!(L1_ID));
@@ -352,6 +484,86 @@ pub(crate) fn map_identity_device_range(base: u64, length: usize) -> bool {
         start += 1u64 << 30;
     }
     true
+}
+
+/// Recovers from an expected data abort so a read-only-page write can be
+/// proven without killing the kernel.
+pub(crate) fn recover_expected_fault(far: u64) -> bool {
+    if far != 0 && EXPECT_FAULT_ADDRESS.load(Ordering::Acquire) == far {
+        EXPECT_FAULT_ADDRESS.store(0, Ordering::Release);
+        FAULT_OBSERVED.store(true, Ordering::Release);
+        true
+    } else {
+        false
+    }
+}
+
+/// Attempts a write to `address` and reports whether it faulted.
+pub(crate) fn verify_read_only_fault(address: usize) -> bool {
+    EXPECT_FAULT_ADDRESS.store(address as u64, Ordering::Release);
+    FAULT_OBSERVED.store(false, Ordering::Release);
+    unsafe {
+        core::arch::asm!("str xzr, [{}]", in(reg) address, options(nostack));
+    }
+    let observed = FAULT_OBSERVED.load(Ordering::Acquire);
+    EXPECT_FAULT_ADDRESS.store(0, Ordering::Release);
+    observed
+}
+
+/// Walks the 4KB image mappings and checks the W^X attributes against the PE
+/// section ranges.
+pub(crate) fn verify_image_wx(image: &crate::pe::ImageSummary) -> bool {
+    if !IMAGE_WX_ACTIVE.load(Ordering::Acquire) {
+        return false;
+    }
+    let first = IMAGE_L3_FIRST_2MB.load(Ordering::Acquire);
+    let count = IMAGE_L3_COUNT.load(Ordering::Acquire);
+    let (start, end) = image.image_range();
+    let mut checked = 0usize;
+    for region in (start as u64 >> 21)..((end as u64 + (1 << 21) - 1) >> 21) {
+        let index = region.wrapping_sub(first);
+        if index >= count {
+            return false;
+        }
+        let l3 = unsafe { &*core::ptr::addr_of!(L3_ID_IMAGE[index as usize]) };
+        let base = region << 21;
+        for page in 0..PAGE_TABLE_ENTRIES {
+            let pa = base + (page as u64) * PAGE_SIZE as u64;
+            if pa < start as u64 || pa >= end as u64 {
+                continue;
+            }
+            let entry = l3.0[page];
+            if entry & (PTE_VALID | PTE_TABLE) != (PTE_VALID | PTE_TABLE) || entry & PTE_AF == 0 {
+                return false;
+            }
+            let read_only = (entry >> 6) & 3 == 2;
+            let el1_executable = entry & PTE_PXN == 0;
+            let user_executable = entry & PTE_UXN == 0;
+            if user_executable {
+                return false;
+            }
+            let executable = image
+                .executable_ranges()
+                .iter()
+                .any(|&(s, e)| pa >= s as u64 && (pa as usize) < e);
+            let writable = image
+                .writable_ranges()
+                .iter()
+                .any(|&(s, e)| pa >= s as u64 && (pa as usize) < e);
+            let valid = if executable {
+                read_only && el1_executable
+            } else if writable {
+                !read_only && !el1_executable
+            } else {
+                read_only && !el1_executable
+            };
+            if !valid {
+                return false;
+            }
+            checked += 1;
+        }
+    }
+    checked != 0
 }
 
 pub(crate) fn supervisor_write_protect_enabled() -> bool { true }

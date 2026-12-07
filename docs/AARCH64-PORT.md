@@ -26,9 +26,14 @@ Linux-style strategy of keeping architecture-specific code under
   2MB L2 blocks for the first 1GB and for 1GB-3GB RAM window, 1GB blocks above
   3GB, plus a second L1 table covering 512GB-1TB. PCIe ECAM and 64-bit BAR
   windows placed above RAM are identity-mapped as device memory on demand
-  (`map_identity_device_range`). Direct-map (TTBR1/high alias) is NX; identity
-  RAM mapping remains executable where kernel runs. Full W^X split and UEFI
-  memory-attribute enforcement remain incomplete.
+  (`map_identity_device_range`). The kernel image itself is refined to 4KB
+  pages from its PE section table: executable sections are read-only and
+  executable, writable sections read-write and non-executable, and all other
+  image pages read-only and non-executable. UEFI `EFI_MEMORY_XP`/`RO`
+  attributes are honored for the coarse non-image blocks. QEMU smoke proves
+  the resulting page-table attributes and a real write fault on a read-only
+  image page. The direct-map (TTBR1) alias is RW+NX; non-image identity RAM
+  still uses coarse 1/2MB blocks.
 - **GICv2/GICv3**: distributor/CPU interface (v2) and redistributor/system
   registers (v3) initialized. Per-CPU redistributor stride 0x20000 used for
   SGI/PPI on GICv3. GICv3 runtime validated in QEMU smoke. **ITS is not
@@ -64,8 +69,9 @@ Linux-style strategy of keeping architecture-specific code under
   preemptive, but it has no priorities, blocking/wait queues, or integration
   of EL0 threads into the shared run queue.
 - **EL2 boot**: trampoline exists but EL2 boot is not runtime-validated in smoke.
-- **MMU hardening incomplete**: coarse 1GB blocks above 1GB, W^X not fully
-  enforced, UEFI memory-type attributes not fully enforced.
+- **MMU hardening incomplete**: the kernel image has a proven 4KB W^X split,
+  but non-image mappings remain coarse, the direct map is RW+NX, and there are
+  no stack guard pages.
 - **AArch64 Linux ABI/userspace incomplete**: a static ELF64 test binary runs,
   but there is no full process model, dynamic linking, file-descriptor table,
   or broader syscall surface.

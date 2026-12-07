@@ -1,6 +1,9 @@
 const DOS_MAGIC: u16 = 0x5a4d;
 const PE_SIGNATURE: u32 = 0x0000_4550;
-const AMD64_MACHINE: u16 = 0x8664;
+#[cfg(target_arch = "x86_64")]
+const NATIVE_MACHINE: u16 = 0x8664; // IMAGE_FILE_MACHINE_AMD64
+#[cfg(target_arch = "aarch64")]
+const NATIVE_MACHINE: u16 = 0xaa64; // IMAGE_FILE_MACHINE_ARM64
 const PE32_PLUS_MAGIC: u16 = 0x020b;
 const COFF_HEADER_SIZE: usize = 20;
 const SECTION_HEADER_SIZE: usize = 40;
@@ -46,7 +49,7 @@ pub(crate) fn inspect(base: *const u8, mapped_size: usize) -> Option<ImageSummar
         return None;
     }
     let coff = pe_offset.checked_add(4)?;
-    if read_u16(base, mapped_size, coff)? != AMD64_MACHINE {
+    if read_u16(base, mapped_size, coff)? != NATIVE_MACHINE {
         return None;
     }
     let sections = read_u16(base, mapped_size, coff + 2)? as usize;
@@ -201,7 +204,7 @@ fn relocation_directory(image: &[u8]) -> Option<(usize, usize, usize, usize)> {
     let optional_size = read_u16(base, size, coff.checked_add(16)?)? as usize;
     let optional = coff.checked_add(COFF_HEADER_SIZE)?;
     let directory = optional.checked_add(112 + BASE_RELOCATION_DIRECTORY * 8)?;
-    if read_u16(base, size, coff)? != AMD64_MACHINE
+    if read_u16(base, size, coff)? != NATIVE_MACHINE
         || read_u16(base, size, optional)? != PE32_PLUS_MAGIC
         || optional_size < 112 + (BASE_RELOCATION_DIRECTORY + 1) * 8
         || read_u32(base, size, optional + 108)? as usize <= BASE_RELOCATION_DIRECTORY
@@ -247,7 +250,7 @@ mod tests {
         bytes[..2].copy_from_slice(&DOS_MAGIC.to_le_bytes());
         bytes[0x3c..0x40].copy_from_slice(&(pe as u32).to_le_bytes());
         bytes[pe..pe + 4].copy_from_slice(&PE_SIGNATURE.to_le_bytes());
-        bytes[coff..coff + 2].copy_from_slice(&AMD64_MACHINE.to_le_bytes());
+        bytes[coff..coff + 2].copy_from_slice(&NATIVE_MACHINE.to_le_bytes());
         bytes[coff + 2..coff + 4].copy_from_slice(&(sections.len() as u16).to_le_bytes());
         bytes[coff + 16..coff + 18].copy_from_slice(&64_u16.to_le_bytes());
         bytes[optional..optional + 2].copy_from_slice(&PE32_PLUS_MAGIC.to_le_bytes());
@@ -334,7 +337,7 @@ mod tests {
         bytes[..2].copy_from_slice(&DOS_MAGIC.to_le_bytes());
         bytes[0x3c..0x40].copy_from_slice(&(pe as u32).to_le_bytes());
         bytes[pe..pe + 4].copy_from_slice(&PE_SIGNATURE.to_le_bytes());
-        bytes[coff..coff + 2].copy_from_slice(&AMD64_MACHINE.to_le_bytes());
+        bytes[coff..coff + 2].copy_from_slice(&NATIVE_MACHINE.to_le_bytes());
         bytes[coff + 16..coff + 18].copy_from_slice(&240_u16.to_le_bytes());
         bytes[optional..optional + 2].copy_from_slice(&PE32_PLUS_MAGIC.to_le_bytes());
         bytes[optional + 24..optional + 32].copy_from_slice(&0x1_4000_0000_u64.to_le_bytes());

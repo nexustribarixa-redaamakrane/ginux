@@ -136,6 +136,12 @@ pub extern "C" fn ginux_aarch64_exception_handler(frame: &mut ExceptionFrame) {
         crate::arch::current::cpu::linux_syscall::handle_svc(frame);
         return;
     }
+    // Expected data abort (read-only page proof): skip the faulting load/store.
+    if (ec == 0x25 || ec == 0x24) && crate::arch::current::paging::recover_expected_fault(frame.far)
+    {
+        frame.elr = frame.elr.wrapping_add(4);
+        return;
+    }
     crate::serial_write("ginux: aarch64 exception esr=");
     crate::serial_write_u64(frame.esr);
     crate::serial_write(" elr=");
