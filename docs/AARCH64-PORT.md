@@ -39,7 +39,9 @@ Linux-style strategy of keeping architecture-specific code under
   SGI/PPI on GICv3. GICv3 runtime validated in QEMU smoke. The ITS command
   queue is functional: MAPC/MAPD/MAPTI/INV/SYNC/INT commands are processed and
   a translated LPI is delivered to and acknowledged by the CPU
-  (`ITS LPI OK`). MSI-X programming is not implemented yet.
+  (`ITS LPI OK`). A virtio-pci MSI-X vector is programmed to the ITS
+  translation register, and a real virtio-blk completion interrupt arrives as
+  LPI 8193 (`MSI-X LPI OK`).
 - **Timer**: ARM generic virtual timer (PPI 27) initialized at 100 Hz; IRQ
   observed. Scheduler preemption hook wired to the timer IRQ. Bring-up run
   queues validated in QEMU: a 3-thread kernel-thread round robin, a 2-thread
@@ -66,8 +68,9 @@ Linux-style strategy of keeping architecture-specific code under
 
 ## Known Limitations
 
-- **MSI/MSI-X not implemented**: the ITS translates and delivers LPIs, but
-  PCIe MSI-X vectors are not programmed and no device MSI is wired.
+- **MSI-X support is minimal**: one vector on one virtio-pci block device is
+  programmed; there is no general vector allocator, masking policy, or
+  multi-device MSI-X support.
 - **Scheduler is bring-up grade**: the per-CPU round robin is AP-safe and
   preemptive, but it has no priorities, blocking/wait queues, or integration
   of EL0 threads into the shared run queue.
@@ -79,9 +82,9 @@ Linux-style strategy of keeping architecture-specific code under
   but there is no full process model, dynamic linking, file-descriptor table,
   or broader syscall surface.
 - **Virtio/PCIe partially validated**: virtio-mmio (rng/blk/net) and virtio-pci
-  modern transport for block I/O work in smoke, but there is no PCIe MSI-X
-  interrupt delivery, no PCIe device discovery beyond the first virtio block
-  function, and BAR mappings are coarse 1GB device blocks.
+  modern transport for block I/O work in smoke, and one MSI-X vector is
+  delivered through the ITS, but there is no PCIe device discovery beyond the
+  first virtio block function and BAR mappings are coarse 1GB device blocks.
 - **x86-named compatibility modules** (`apic`, some PCI assumptions) still exist.
 
 ## Layout
@@ -115,7 +118,7 @@ make test-aarch64-smoke
 
 ## Next Steps
 
-1. Program PCIe MSI-X vectors on top of the working ITS/LPI path.
+1. Generalize MSI-X: multiple vectors/devices and interrupt-driven virtio queues.
 2. Extend the AP-safe run queue with priorities, blocking/wait states, and
    EL0 thread integration.
 3. Harden MMU: finer-grained page mappings, W^X, UEFI memory attributes, MMIO split.

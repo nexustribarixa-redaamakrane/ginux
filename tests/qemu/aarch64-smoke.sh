@@ -43,6 +43,7 @@ check_log() {
   grep -q "ginux: aarch64 GIC initialized version=$gicver" "$log"
   if [ "$gicver" = "3" ]; then
     grep -q "ginux: aarch64 ITS LPI OK" "$log"
+    grep -q "ginux: aarch64 MSI-X LPI OK" "$log"
   fi
   grep -q "ginux: aarch64 timer IRQ observed" "$log"
   grep -q "ginux: aarch64 W^X page-table OK" "$log"

@@ -464,11 +464,11 @@ impl BlkTransport {
             Self::Pci(pci) => bar_write16(pci.common_address() + 0x18, size as u16),
         }
     }
-    fn set_msix_none(&self) {
+    fn set_msix_vector(&self, vector: Option<u16>) {
         if let Self::Pci(pci) = self {
             let common = pci.common_address();
             bar_write16(common + 0x10, 0xffff); // config vector
-            bar_write16(common + 0x1a, 0xffff); // queue 0 vector
+            bar_write16(common + 0x1a, vector.unwrap_or(0xffff)); // queue 0 vector
         }
     }
     fn set_queue_addresses(&self, desc: u64, avail: u64, used: u64) {
@@ -526,6 +526,10 @@ pub(crate) struct VirtioBlk {
 
 impl VirtioBlk {
     fn init(transport: BlkTransport) -> Option<Self> {
+        Self::init_with_vector(transport, None)
+    }
+
+    fn init_with_vector(transport: BlkTransport, msix_vector: Option<u16>) -> Option<Self> {
         transport.set_status(0);
         transport.set_status(1); // ACKNOWLEDGE
         transport.set_status(1 | 2); // + DRIVER
@@ -555,7 +559,7 @@ impl VirtioBlk {
         }
         let queue_size = core::cmp::min(queue_max, 8) as u16;
         transport.set_queue_size(queue_size as u32);
-        transport.set_msix_none();
+        transport.set_msix_vector(msix_vector);
         unsafe {
             BLK_USED.idx = 0;
             BLK_AVAIL.idx = 0;
@@ -679,6 +683,64 @@ fn read_fat_file<R: super::fat::SectorReader>(
         return None;
     }
     volume.read_file(reader, cluster, size, output)
+}
+
+/// Programs the virtio-pci MSI-X vector 0 to the ITS translation register and
+/// proves a real device interrupt is delivered as an LPI.
+pub(crate) fn virtio_pci_msix_smoke() -> bool {
+    // GITS_TRANSLATER is at ITS base + 0x10000 (translation frame) + 0x40.
+    const GITS_TRANSLATER: u64 = 0x0809_0040;
+    let Some(pci) = super::pcie::find_virtio_block() else {
+        crate::serial_write("ginux: aarch64 MSI-X no PCI function\r\n");
+        return false;
+    };
+    let Some((table_address, entries)) = pci.msix_table() else {
+        crate::serial_write("ginux: aarch64 MSI-X no capability\r\n");
+        return false;
+    };
+    if entries == 0
+        || !crate::arch::current::paging::map_identity_device_range(table_address, 0x1000)
+    {
+        crate::serial_write("ginux: aarch64 MSI-X table unavailable\r\n");
+        return false;
+    }
+    if !pci.program_msix_entry(0, GITS_TRANSLATER, 0) || !pci.set_msix_enabled(true) {
+        crate::serial_write("ginux: aarch64 MSI-X programming failed\r\n");
+        return false;
+    }
+    let Some(mut device) = VirtioBlk::init_with_vector(BlkTransport::Pci(pci), Some(0)) else {
+        let _ = pci.set_msix_enabled(false);
+        crate::serial_write("ginux: aarch64 MSI-X virtio init failed\r\n");
+        return false;
+    };
+    let before = super::gic::lpi_count();
+    let mut data = [0u8; 512];
+    let read_ok = device.read_block(0, &mut data);
+    let mut delivered = false;
+    for _ in 0..100_000u32 {
+        if super::gic::lpi_count() > before {
+            delivered = true;
+            break;
+        }
+        core::hint::spin_loop();
+    }
+    let last = super::gic::lpi_last();
+    device.reset();
+    let _ = pci.set_msix_enabled(false);
+    crate::serial_write("ginux: aarch64 MSI-X read=");
+    crate::serial_write_u64(if read_ok { 1 } else { 0 });
+    crate::serial_write(" delivered=");
+    crate::serial_write_u64(if delivered { 1 } else { 0 });
+    crate::serial_write(" lpi=");
+    crate::serial_write_u64(last);
+    crate::serial_write("\r\n");
+    if read_ok && delivered && last == 8193 {
+        crate::serial_write("ginux: aarch64 MSI-X LPI OK\r\n");
+        true
+    } else {
+        crate::serial_write("ginux: aarch64 MSI-X LPI FAIL\r\n");
+        false
+    }
 }
 
 /// Reads a short-named file from the first FAT volume (virtio-mmio or

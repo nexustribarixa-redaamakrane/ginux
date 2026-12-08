@@ -122,6 +122,9 @@ pub(crate) struct VirtioPci {
     pub(crate) device: u8,
     pub(crate) function: u8,
     pub(crate) pci_device_id: u16,
+    msix_capability: u8,
+    msix_entries: u16,
+    msix_table_address: u64,
 }
 
 impl VirtioPci {
@@ -131,6 +134,47 @@ impl VirtioPci {
     }
     pub(crate) fn isr_address(&self) -> usize { (self.isr_bar + self.isr_offset as u64) as usize }
     pub(crate) fn device_address(&self) -> usize { (self.device_bar + self.device_offset as u64) as usize }
+
+    pub(crate) fn msix_table(&self) -> Option<(u64, u16)> {
+        if self.msix_capability == 0 || self.msix_entries == 0 {
+            return None;
+        }
+        Some((self.msix_table_address, self.msix_entries))
+    }
+
+    /// Programs one MSI-X table entry (masked while updating).
+    pub(crate) fn program_msix_entry(&self, index: u16, address: u64, data: u32) -> bool {
+        if index >= self.msix_entries {
+            return false;
+        }
+        let entry = self.msix_table_address + index as u64 * 16;
+        unsafe {
+            core::ptr::write_volatile(entry as *mut u32, 1); // mask
+            core::ptr::write_volatile((entry + 4) as *mut u32, (address >> 32) as u32);
+            core::ptr::write_volatile((entry + 8) as *mut u32, data);
+            core::ptr::write_volatile(entry as *mut u32, address as u32);
+            core::hint::spin_loop();
+            core::ptr::write_volatile((entry + 12) as *mut u32, 0); // unmask
+        }
+        true
+    }
+
+    pub(crate) fn set_msix_enabled(&self, enabled: bool) -> bool {
+        if self.msix_capability == 0 {
+            return false;
+        }
+        let capability = self.msix_capability as u16;
+        let mut control = read16(self.bus, self.device, self.function, capability + 2);
+        if enabled {
+            control |= 0x8000; // enable
+            control &= !0x4000; // clear function mask
+        } else {
+            control &= !0x8000;
+        }
+        write16(self.bus, self.device, self.function, capability + 2, control);
+        read16(self.bus, self.device, self.function, capability + 2) & 0x8000
+            == if enabled { 0x8000 } else { 0 }
+    }
 }
 
 /// Finds a virtio block function (modern 0x1042 or transitional 0x1001).
@@ -195,6 +239,7 @@ fn probe(bus: u8, device: u8, function: u8, device_id: u16) -> Option<VirtioPci>
     let mut notify = None;
     let mut isr = None;
     let mut device_cfg = None;
+    let mut msix = None;
     for _ in 0..64 {
         if capability == 0 {
             break;
@@ -216,10 +261,11 @@ fn probe(bus: u8, device: u8, function: u8, device_id: u16) -> Option<VirtioPci>
                 _ => {}
             }
         } else if id == 0x11 {
-            // Disable MSI-X: this path polls the used ring and has no vector
-            // programming yet.
+            // Keep MSI-X disabled until the kernel explicitly programs a
+            // vector; normal I/O polls the used ring.
             let control = read16(bus, device, function, capability as u16 + 2);
             write16(bus, device, function, capability as u16 + 2, control & !0x8000);
+            msix = Some((capability as u8, control));
         }
         let next = read8(bus, device, function, capability as u16 + 1) & !3;
         if next == 0 || next == capability {
@@ -242,6 +288,12 @@ fn probe(bus: u8, device: u8, function: u8, device_id: u16) -> Option<VirtioPci>
             }
         }
     }
+    let (msix_capability, msix_control) = msix?;
+    let msix_table = read32(bus, device, function, msix_capability as u16 + 4);
+    let msix_table_bar = (msix_table & 0x7) as usize;
+    let msix_table_address = bars
+        .get(msix_table_bar)?
+        .checked_add((msix_table & !0x7) as u64)?;
     Some(VirtioPci {
         common_bar: *bars.get(common_bar)?,
         common_offset,
@@ -258,5 +310,8 @@ fn probe(bus: u8, device: u8, function: u8, device_id: u16) -> Option<VirtioPci>
         device,
         function,
         pci_device_id: device_id,
+        msix_capability,
+        msix_entries: (msix_control & 0x7ff) + 1,
+        msix_table_address,
     })
 }

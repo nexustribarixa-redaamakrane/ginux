@@ -624,6 +624,11 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         serial_write("ginux: aarch64 smp sched unavailable\r\n");
     }
 
+    // PCIe MSI-X: a real device interrupt must arrive as an ITS-translated LPI.
+    if arch::current::gic::version() == 3 {
+        let _ = arch::current::pci::virtio_pci_msix_smoke();
+    }
+
 serial_write("ginux: aarch64 bring-up reached idle loop\r\n");
     loop {
         core::hint::spin_loop();
