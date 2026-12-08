@@ -168,6 +168,7 @@ pub extern "C" fn ginux_aarch64_irq_handler(frame: &mut ExceptionFrame) {
     } else if irq >= 8192 {
         // LPI delivered through the ITS translation.
         crate::arch::current::gic::record_lpi(irq);
+        crate::arch::current::pci::notify_lpi(irq);
     }
     crate::arch::current::gic::end_of_interrupt(irq);
 }
@@ -196,7 +197,9 @@ unsafe fn drop_to_el1_if_needed() {
 
 pub(crate) fn current_el() -> u64 {
     let el: u64;
-    unsafe { core::arch::asm!("mrs {}, CurrentEL", out(reg) el, options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!("mrs {}, CurrentEL", out(reg) el, options(nomem, nostack, preserves_flags));
+    }
     (el >> 2) & 0x3
 }
 
@@ -305,7 +308,12 @@ ginux_aarch64_user_test_return:
 
 extern "C" {
     fn ginux_aarch64_drop_to_el1();
-    fn ginux_aarch64_enter_el0(entry: u64, user_sp: u64, test_return_sp_slot: *mut u64, spsr: u64) -> u64;
+    fn ginux_aarch64_enter_el0(
+        entry: u64,
+        user_sp: u64,
+        test_return_sp_slot: *mut u64,
+        spsr: u64,
+    ) -> u64;
     fn ginux_aarch64_user_test_return();
 }
 
@@ -329,7 +337,9 @@ fn enter_el0_with_spsr(entry: u64, user_sp: u64, spsr: u64) -> u64 {
 }
 
 pub(crate) fn install() -> bool {
-    unsafe { ginux_aarch64_drop_to_el1(); }
+    unsafe {
+        ginux_aarch64_drop_to_el1();
+    }
     unsafe {
         let cpacr: u64 = (3u64 << 20);
         core::arch::asm!("msr cpacr_el1, {}", in(reg) cpacr, options(nostack, preserves_flags));

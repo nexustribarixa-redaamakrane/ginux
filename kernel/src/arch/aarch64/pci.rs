@@ -1,5 +1,5 @@
-use crate::memory::FrameLease;
 use super::paging::MmioMapping;
+use crate::memory::FrameLease;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum IsolatedInterruptCompletion {
@@ -35,14 +35,30 @@ pub(crate) struct VirtioBlockDevice {
 }
 
 impl VirtioBlockDevice {
-    pub(crate) fn common_region(self) -> Option<(u64, usize)> { None }
-    pub(crate) fn device_region(self) -> Option<(u64, usize)> { None }
-    pub(crate) fn notify_region(self) -> Option<(u64, usize)> { None }
-    pub(crate) fn msix_table_region(self) -> Option<(u64, usize)> { None }
-    pub(crate) fn msix_pba_region(self) -> Option<(u64, usize)> { None }
-    pub(crate) fn msix_mmio_span(self) -> Option<(u64, usize)> { None }
-    pub(crate) fn status_register_physical(self) -> Option<u64> { None }
-    pub(crate) fn mmio_span(self) -> Option<(u64, usize)> { None }
+    pub(crate) fn common_region(self) -> Option<(u64, usize)> {
+        None
+    }
+    pub(crate) fn device_region(self) -> Option<(u64, usize)> {
+        None
+    }
+    pub(crate) fn notify_region(self) -> Option<(u64, usize)> {
+        None
+    }
+    pub(crate) fn msix_table_region(self) -> Option<(u64, usize)> {
+        None
+    }
+    pub(crate) fn msix_pba_region(self) -> Option<(u64, usize)> {
+        None
+    }
+    pub(crate) fn msix_mmio_span(self) -> Option<(u64, usize)> {
+        None
+    }
+    pub(crate) fn status_register_physical(self) -> Option<u64> {
+        None
+    }
+    pub(crate) fn mmio_span(self) -> Option<(u64, usize)> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -59,12 +75,24 @@ pub(crate) struct VirtioNetworkDevice {
 }
 
 impl VirtioNetworkDevice {
-    pub(crate) fn common_region(self) -> Option<(u64, usize)> { None }
-    pub(crate) fn device_region(self) -> Option<(u64, usize)> { None }
-    pub(crate) fn notify_region(self) -> Option<(u64, usize)> { None }
-    pub(crate) fn msix_table_region(self) -> Option<(u64, usize)> { None }
-    pub(crate) fn msix_pba_region(self) -> Option<(u64, usize)> { None }
-    pub(crate) fn msix_mmio_span(self) -> Option<(u64, usize)> { None }
+    pub(crate) fn common_region(self) -> Option<(u64, usize)> {
+        None
+    }
+    pub(crate) fn device_region(self) -> Option<(u64, usize)> {
+        None
+    }
+    pub(crate) fn notify_region(self) -> Option<(u64, usize)> {
+        None
+    }
+    pub(crate) fn msix_table_region(self) -> Option<(u64, usize)> {
+        None
+    }
+    pub(crate) fn msix_pba_region(self) -> Option<(u64, usize)> {
+        None
+    }
+    pub(crate) fn msix_mmio_span(self) -> Option<(u64, usize)> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -120,7 +148,9 @@ pub(crate) struct UnmappedDmaAttempt {
 }
 
 impl UnmappedDmaAttempt {
-    pub(crate) fn transport_outcome_is_bounded(&self, _prior_used_index: u16) -> bool { false }
+    pub(crate) fn transport_outcome_is_bounded(&self, _prior_used_index: u16) -> bool {
+        false
+    }
 }
 
 pub(crate) struct VirtioBlockBackend {
@@ -133,102 +163,463 @@ impl VirtioBlockBackend {
         _mapping: MmioMapping,
         _dma_physical: u64,
         _dma_virtual: usize,
-    ) -> Option<Self> { None }
+    ) -> Option<Self> {
+        None
+    }
 
-    pub(crate) fn capacity_sectors(&mut self) -> u64 { 0 }
-    pub(crate) fn finish(&mut self) -> bool { false }
-    pub(crate) fn read_sectors(&mut self, _sector: usize, _output: &mut [u8]) -> bool { false }
+    pub(crate) fn capacity_sectors(&mut self) -> u64 {
+        0
+    }
+    pub(crate) fn finish(&mut self) -> bool {
+        false
+    }
+    pub(crate) fn read_sectors(&mut self, _sector: usize, _output: &mut [u8]) -> bool {
+        false
+    }
 }
 
 impl ginux_volume_service::BlockDevice for VirtioBlockBackend {
-    fn read_sector(&mut self, _sector: usize, _output: &mut [u8; ginux_volume_format::SECTOR_SIZE]) -> bool { false }
-    fn write_sector(&mut self, _sector: usize, _input: &[u8; ginux_volume_format::SECTOR_SIZE]) -> bool { false }
-    fn flush(&mut self) -> bool { false }
+    fn read_sector(
+        &mut self,
+        _sector: usize,
+        _output: &mut [u8; ginux_volume_format::SECTOR_SIZE],
+    ) -> bool {
+        false
+    }
+    fn write_sector(
+        &mut self,
+        _sector: usize,
+        _input: &[u8; ginux_volume_format::SECTOR_SIZE],
+    ) -> bool {
+        false
+    }
+    fn flush(&mut self) -> bool {
+        false
+    }
 }
 
-pub(crate) fn discover_virtio_block() -> Option<VirtioBlockDevice> { None }
-pub(crate) fn discover_virtio_network() -> Option<VirtioNetworkDevice> { None }
-pub(crate) fn verify_parser_rejections(_device: VirtioBlockDevice) -> bool { false }
-pub(crate) fn verify_network_parser_rejections(_device: VirtioNetworkDevice) -> bool { false }
-pub(crate) fn network_function_command(_device: VirtioNetworkDevice) -> u16 { 0 }
-pub(crate) fn revoke_network_function(_device: VirtioNetworkDevice) -> bool { false }
-pub(crate) fn network_function_is_disabled(_device: VirtioNetworkDevice) -> bool { true }
-pub(crate) fn network_msix_is_disabled(_device: VirtioNetworkDevice) -> bool { true }
-pub(crate) fn network_device_is_reset(_device: VirtioNetworkDevice, _mapping: MmioMapping) -> bool { true }
-pub(crate) fn bus_master_is_disabled(_device: VirtioBlockDevice) -> bool { true }
-pub(crate) fn device_is_reset(_device: VirtioBlockDevice, _mapping: MmioMapping) -> bool { true }
-pub(crate) fn verify_network_feature_rejections(_device: VirtioNetworkDevice, _mapping: MmioMapping) -> bool { false }
-pub(crate) fn verify_network_queue_rejections(_init: VirtioNetworkInitialization) -> bool { false }
-pub(crate) fn verify_network_msix_programming_rejections(_device: VirtioNetworkDevice, _mapping: MmioMapping) -> bool { false }
-pub(crate) fn program_masked_network_msix_vectors(_device: VirtioNetworkDevice, _mapping: MmioMapping) -> bool { false }
-pub(crate) fn network_msix_vectors_are_masked(_device: VirtioNetworkDevice, _mapping: MmioMapping) -> bool { true }
-pub(crate) fn verify_msix_programming_rejections(_device: VirtioBlockDevice, _mapping: MmioMapping) -> bool { false }
-pub(crate) fn program_masked_msix_vector(_device: VirtioBlockDevice, _mapping: MmioMapping) -> bool { false }
-pub(crate) fn initialize_without_dma(_device: VirtioBlockDevice, _mapping: MmioMapping) -> Option<VirtioBlockInitialization> { None }
-pub(crate) fn initialize_network_without_dma(_device: VirtioNetworkDevice, _mapping: MmioMapping) -> Option<VirtioNetworkInitialization> { None }
-pub(crate) fn verify_feature_rejections(_device: VirtioBlockDevice, _mapping: MmioMapping, _init: VirtioBlockInitialization) -> bool { false }
-pub(crate) fn verify_queue_rejections() -> bool { false }
-pub(crate) fn read_blank_sector_interrupt(_backend: &mut VirtioBlockBackend) -> Option<VirtioBlockRead> { None }
-pub(crate) fn verify_network_dma_layout() -> bool { false }
-pub(crate) fn verify_network_dma_layout_rejections() -> bool { false }
-pub(crate) fn activate_network_queues_without_io(_device: VirtioNetworkDevice, _mapping: MmioMapping, _init: VirtioNetworkInitialization, _dma: FrameLease) -> bool { false }
-pub(crate) fn transmit_network_probe(_device: VirtioNetworkDevice, _mapping: MmioMapping, _init: VirtioNetworkInitialization) -> Option<VirtioNetworkTransmit> { None }
-pub(crate) fn attempt_unmapped_network_receive(_device: VirtioNetworkDevice, _mapping: MmioMapping, _init: VirtioNetworkInitialization) -> Option<VirtioNetworkDmaFault> { None }
-pub(crate) fn receive_network_arp_reply(_device: VirtioNetworkDevice, _mapping: MmioMapping, _init: VirtioNetworkInitialization) -> Option<VirtioNetworkReceive> { None }
-pub(crate) fn quiesce(_device: VirtioBlockDevice, _mapping: MmioMapping) -> bool { false }
-pub(crate) fn read_mmio_u32(_address: usize) -> u32 { 0 }
+pub(crate) fn discover_virtio_block() -> Option<VirtioBlockDevice> {
+    None
+}
+pub(crate) fn discover_virtio_network() -> Option<VirtioNetworkDevice> {
+    None
+}
+pub(crate) fn verify_parser_rejections(_device: VirtioBlockDevice) -> bool {
+    false
+}
+pub(crate) fn verify_network_parser_rejections(_device: VirtioNetworkDevice) -> bool {
+    false
+}
+pub(crate) fn network_function_command(_device: VirtioNetworkDevice) -> u16 {
+    0
+}
+pub(crate) fn revoke_network_function(_device: VirtioNetworkDevice) -> bool {
+    false
+}
+pub(crate) fn network_function_is_disabled(_device: VirtioNetworkDevice) -> bool {
+    true
+}
+pub(crate) fn network_msix_is_disabled(_device: VirtioNetworkDevice) -> bool {
+    true
+}
+pub(crate) fn network_device_is_reset(_device: VirtioNetworkDevice, _mapping: MmioMapping) -> bool {
+    true
+}
+pub(crate) fn bus_master_is_disabled(_device: VirtioBlockDevice) -> bool {
+    true
+}
+pub(crate) fn device_is_reset(_device: VirtioBlockDevice, _mapping: MmioMapping) -> bool {
+    true
+}
+pub(crate) fn verify_network_feature_rejections(
+    _device: VirtioNetworkDevice,
+    _mapping: MmioMapping,
+) -> bool {
+    false
+}
+pub(crate) fn verify_network_queue_rejections(_init: VirtioNetworkInitialization) -> bool {
+    false
+}
+pub(crate) fn verify_network_msix_programming_rejections(
+    _device: VirtioNetworkDevice,
+    _mapping: MmioMapping,
+) -> bool {
+    false
+}
+pub(crate) fn program_masked_network_msix_vectors(
+    _device: VirtioNetworkDevice,
+    _mapping: MmioMapping,
+) -> bool {
+    false
+}
+pub(crate) fn network_msix_vectors_are_masked(
+    _device: VirtioNetworkDevice,
+    _mapping: MmioMapping,
+) -> bool {
+    true
+}
+pub(crate) fn verify_msix_programming_rejections(
+    _device: VirtioBlockDevice,
+    _mapping: MmioMapping,
+) -> bool {
+    false
+}
+pub(crate) fn program_masked_msix_vector(
+    _device: VirtioBlockDevice,
+    _mapping: MmioMapping,
+) -> bool {
+    false
+}
+pub(crate) fn initialize_without_dma(
+    _device: VirtioBlockDevice,
+    _mapping: MmioMapping,
+) -> Option<VirtioBlockInitialization> {
+    None
+}
+pub(crate) fn initialize_network_without_dma(
+    _device: VirtioNetworkDevice,
+    _mapping: MmioMapping,
+) -> Option<VirtioNetworkInitialization> {
+    None
+}
+pub(crate) fn verify_feature_rejections(
+    _device: VirtioBlockDevice,
+    _mapping: MmioMapping,
+    _init: VirtioBlockInitialization,
+) -> bool {
+    false
+}
+pub(crate) fn verify_queue_rejections() -> bool {
+    false
+}
+pub(crate) fn read_blank_sector_interrupt(
+    _backend: &mut VirtioBlockBackend,
+) -> Option<VirtioBlockRead> {
+    None
+}
+pub(crate) fn verify_network_dma_layout() -> bool {
+    false
+}
+pub(crate) fn verify_network_dma_layout_rejections() -> bool {
+    false
+}
+pub(crate) fn activate_network_queues_without_io(
+    _device: VirtioNetworkDevice,
+    _mapping: MmioMapping,
+    _init: VirtioNetworkInitialization,
+    _dma: FrameLease,
+) -> bool {
+    false
+}
+pub(crate) fn transmit_network_probe(
+    _device: VirtioNetworkDevice,
+    _mapping: MmioMapping,
+    _init: VirtioNetworkInitialization,
+) -> Option<VirtioNetworkTransmit> {
+    None
+}
+pub(crate) fn attempt_unmapped_network_receive(
+    _device: VirtioNetworkDevice,
+    _mapping: MmioMapping,
+    _init: VirtioNetworkInitialization,
+) -> Option<VirtioNetworkDmaFault> {
+    None
+}
+pub(crate) fn receive_network_arp_reply(
+    _device: VirtioNetworkDevice,
+    _mapping: MmioMapping,
+    _init: VirtioNetworkInitialization,
+) -> Option<VirtioNetworkReceive> {
+    None
+}
+pub(crate) fn quiesce(_device: VirtioBlockDevice, _mapping: MmioMapping) -> bool {
+    false
+}
+pub(crate) fn read_mmio_u32(_address: usize) -> u32 {
+    0
+}
 pub(crate) fn write_mmio_u32(_address: usize, _value: u32) {}
 
-pub(crate) fn quiesce_isolated_network_interrupt(_device: VirtioNetworkDevice, _common_mapping: MmioMapping, _msix_mapping: MmioMapping, _domain: u64, _request: u64) -> bool { false }
-pub(crate) fn quiesce_isolated_network(_device: VirtioNetworkDevice, _mapping: MmioMapping) -> bool { false }
-pub(crate) fn device_active_queue_is_bound(_device: VirtioBlockDevice, _mapping: MmioMapping, _dma_physical: u64) -> bool { false }
-pub(crate) fn quiesce_isolated_interrupt(_device: VirtioBlockDevice, _mapping: MmioMapping, _msix_mapping: MmioMapping, _domain: u64, _request: u64) -> bool { false }
+pub(crate) fn quiesce_isolated_network_interrupt(
+    _device: VirtioNetworkDevice,
+    _common_mapping: MmioMapping,
+    _msix_mapping: MmioMapping,
+    _domain: u64,
+    _request: u64,
+) -> bool {
+    false
+}
+pub(crate) fn quiesce_isolated_network(
+    _device: VirtioNetworkDevice,
+    _mapping: MmioMapping,
+) -> bool {
+    false
+}
+pub(crate) fn device_active_queue_is_bound(
+    _device: VirtioBlockDevice,
+    _mapping: MmioMapping,
+    _dma_physical: u64,
+) -> bool {
+    false
+}
+pub(crate) fn quiesce_isolated_interrupt(
+    _device: VirtioBlockDevice,
+    _mapping: MmioMapping,
+    _msix_mapping: MmioMapping,
+    _domain: u64,
+    _request: u64,
+) -> bool {
+    false
+}
 pub(crate) fn set_msix_control_raw(_device: VirtioBlockDevice, _value: u16) {}
 pub(crate) fn set_msix_entry_mask_raw(_device: VirtioBlockDevice, _index: u16, _masked: bool) {}
 pub(crate) fn set_pci_command(_bus: u8, _device: u8, _function: u8, _value: u16) {}
 pub(crate) fn retire_virtio_interrupt_at(_slot: usize) {}
-pub(crate) fn network_arp_reply_is_valid(_frame: &[u8]) -> bool { false }
-pub(crate) fn activate_kernel_network_queues(_device: VirtioNetworkDevice, _common_mapping: MmioMapping, _dma_physical: u64, _dma_virtual: usize) -> bool { false }
-pub(crate) fn negotiate_network(_device: VirtioNetworkDevice, _mapping: MmioMapping) -> Option<VirtioNetworkInitialization> { None }
-pub(crate) fn network_queues_are_bound(_device: VirtioNetworkDevice, _mapping: MmioMapping) -> bool { false }
-pub(crate) fn read_common_u64(_base: usize, _offset: usize) -> u64 { 0 }
-pub(crate) fn network_dma_layout_is_valid(_init: VirtioNetworkInitialization) -> bool { false }
-pub(crate) fn activate_isolated_network_interrupt_queues(_device: VirtioNetworkDevice, _common_mapping: MmioMapping, _dma_physical: u64, _dma_virtual: usize, _domain: u64, _request: u64) -> bool { false }
-pub(crate) fn activate_isolated_network_empty_queues(_device: VirtioNetworkDevice, _common_mapping: MmioMapping, _dma_physical: u64, _dma_virtual: usize) -> bool { false }
-pub(crate) fn program_masked_msix_vector_raw(_device: VirtioNetworkDevice, _mapping: MmioMapping, _index: u16, _address: u64, _data: u32) -> bool { false }
-pub(crate) fn isolated_network_interrupt_wait_ready(_device: VirtioNetworkDevice, _common_mapping: MmioMapping, _domain: u64, _request: u64, _dma_physical: u64) -> bool { false }
-pub(crate) fn complete_isolated_network_interrupt_wait(_device: VirtioNetworkDevice, _msix_mapping: MmioMapping, _domain: u64, _request: u64, _queue: u16) -> IsolatedInterruptCompletion { IsolatedInterruptCompletion::Failed }
-pub(crate) fn corrupt_network_service_arp_reply(_dma_physical: u64, _dma_virtual: usize) -> bool { false }
-pub(crate) fn advance_isolated_network_interrupt_wait(_domain: u64, _completed_request: u64, _next_request: u64) -> bool { false }
-pub(crate) fn install_virtio_interrupt_at(_slot: usize, _vector: u8) -> bool { false }
-pub(crate) fn force_next_network_wait_timeout(_domain: u64, _request: u64) -> bool { false }
-pub(crate) fn force_next_network_receive_wait_timeout(_domain: u64, _request: u64) -> bool { false }
-pub(crate) fn negotiate(_device: VirtioBlockDevice, _mapping: MmioMapping) -> Option<VirtioBlockInitialization> { None }
-pub(crate) fn read_capacity(_device: VirtioBlockDevice, _mapping: MmioMapping) -> u64 { 0 }
-pub(crate) fn install_virtio_interrupt(_vector: u8) -> bool { false }
-pub(crate) fn prepare_read_request(_device: VirtioBlockDevice, _mapping: MmioMapping, _sector: u64) -> bool { false }
-pub(crate) fn read_config_u16(_bus: u8, _device: u8, _function: u8, _offset: u8) -> u16 { 0 }
-pub(crate) fn network_msix_vectors_match(_device: VirtioNetworkDevice, _mapping: MmioMapping) -> bool { false }
-pub(crate) fn reset(_device: VirtioBlockDevice, _mapping: MmioMapping) -> bool { false }
-pub(crate) fn read_config_space(_bus: u8, _device: u8, _function: u8) -> [u32; 64] { [0; 64] }
-pub(crate) fn memory_bar(_base: u64) -> bool { false }
+pub(crate) fn network_arp_reply_is_valid(_frame: &[u8]) -> bool {
+    false
+}
+pub(crate) fn activate_kernel_network_queues(
+    _device: VirtioNetworkDevice,
+    _common_mapping: MmioMapping,
+    _dma_physical: u64,
+    _dma_virtual: usize,
+) -> bool {
+    false
+}
+pub(crate) fn negotiate_network(
+    _device: VirtioNetworkDevice,
+    _mapping: MmioMapping,
+) -> Option<VirtioNetworkInitialization> {
+    None
+}
+pub(crate) fn network_queues_are_bound(
+    _device: VirtioNetworkDevice,
+    _mapping: MmioMapping,
+) -> bool {
+    false
+}
+pub(crate) fn read_common_u64(_base: usize, _offset: usize) -> u64 {
+    0
+}
+pub(crate) fn network_dma_layout_is_valid(_init: VirtioNetworkInitialization) -> bool {
+    false
+}
+pub(crate) fn activate_isolated_network_interrupt_queues(
+    _device: VirtioNetworkDevice,
+    _common_mapping: MmioMapping,
+    _dma_physical: u64,
+    _dma_virtual: usize,
+    _domain: u64,
+    _request: u64,
+) -> bool {
+    false
+}
+pub(crate) fn activate_isolated_network_empty_queues(
+    _device: VirtioNetworkDevice,
+    _common_mapping: MmioMapping,
+    _dma_physical: u64,
+    _dma_virtual: usize,
+) -> bool {
+    false
+}
+pub(crate) fn program_masked_msix_vector_raw(
+    _device: VirtioNetworkDevice,
+    _mapping: MmioMapping,
+    _index: u16,
+    _address: u64,
+    _data: u32,
+) -> bool {
+    false
+}
+pub(crate) fn isolated_network_interrupt_wait_ready(
+    _device: VirtioNetworkDevice,
+    _common_mapping: MmioMapping,
+    _domain: u64,
+    _request: u64,
+    _dma_physical: u64,
+) -> bool {
+    false
+}
+pub(crate) fn complete_isolated_network_interrupt_wait(
+    _device: VirtioNetworkDevice,
+    _msix_mapping: MmioMapping,
+    _domain: u64,
+    _request: u64,
+    _queue: u16,
+) -> IsolatedInterruptCompletion {
+    IsolatedInterruptCompletion::Failed
+}
+pub(crate) fn corrupt_network_service_arp_reply(_dma_physical: u64, _dma_virtual: usize) -> bool {
+    false
+}
+pub(crate) fn advance_isolated_network_interrupt_wait(
+    _domain: u64,
+    _completed_request: u64,
+    _next_request: u64,
+) -> bool {
+    false
+}
+pub(crate) fn install_virtio_interrupt_at(_slot: usize, _vector: u8) -> bool {
+    false
+}
+pub(crate) fn force_next_network_wait_timeout(_domain: u64, _request: u64) -> bool {
+    false
+}
+pub(crate) fn force_next_network_receive_wait_timeout(_domain: u64, _request: u64) -> bool {
+    false
+}
+pub(crate) fn negotiate(
+    _device: VirtioBlockDevice,
+    _mapping: MmioMapping,
+) -> Option<VirtioBlockInitialization> {
+    None
+}
+pub(crate) fn read_capacity(_device: VirtioBlockDevice, _mapping: MmioMapping) -> u64 {
+    0
+}
+pub(crate) fn install_virtio_interrupt(_vector: u8) -> bool {
+    false
+}
+pub(crate) fn prepare_read_request(
+    _device: VirtioBlockDevice,
+    _mapping: MmioMapping,
+    _sector: u64,
+) -> bool {
+    false
+}
+pub(crate) fn read_config_u16(_bus: u8, _device: u8, _function: u8, _offset: u8) -> u16 {
+    0
+}
+pub(crate) fn network_msix_vectors_match(
+    _device: VirtioNetworkDevice,
+    _mapping: MmioMapping,
+) -> bool {
+    false
+}
+pub(crate) fn reset(_device: VirtioBlockDevice, _mapping: MmioMapping) -> bool {
+    false
+}
+pub(crate) fn read_config_space(_bus: u8, _device: u8, _function: u8) -> [u32; 64] {
+    [0; 64]
+}
+pub(crate) fn memory_bar(_base: u64) -> bool {
+    false
+}
 
-pub(crate) fn advance_isolated_interrupt_wait(_domain: u64, _completed_request: u64, _next_request: u64) -> bool { false }
-pub(crate) fn arm_isolated_device_interrupt(_device: VirtioBlockDevice, _mapping: MmioMapping, _msix_mapping: MmioMapping, _apic: &super::apic::LocalApic, _domain: u64, _request: u64) -> bool { false }
-pub(crate) fn arm_isolated_network_tx_interrupt(_device: VirtioNetworkDevice, _common_mapping: MmioMapping, _msix_mapping: MmioMapping, _apic: &super::apic::LocalApic, _domain: u64, _request: u64, _receive: bool) -> bool { false }
-pub(crate) fn complete_isolated_interrupt_wait(_device: VirtioBlockDevice, _msix_mapping: MmioMapping, _domain: u64, _request: u64, _notified: bool) -> IsolatedInterruptCompletion { IsolatedInterruptCompletion::Failed }
-pub(crate) fn force_next_notified_wait_timeout(_domain: u64, _request: u64) -> bool { false }
-pub(crate) fn isolated_interrupt_wait_ready(_device: VirtioBlockDevice, _mapping: MmioMapping, _domain: u64, _request: u64, _dma_physical: u64) -> bool { false }
-pub(crate) fn network_empty_queues_are_bound(_device: VirtioNetworkDevice, _common_mapping: MmioMapping, _dma_physical: u64, _require_bus_master: bool) -> bool { false }
-pub(crate) fn network_interrupt_queues_are_bound(_device: VirtioNetworkDevice, _common_mapping: MmioMapping, _dma_physical: u64, _require_bus_master: bool) -> bool { false }
-pub(crate) fn network_service_arp_exchange_is_complete(_dma_physical: u64, _dma_virtual: usize) -> bool { false }
-pub(crate) fn network_service_arp_reuse_is_complete(_dma_physical: u64, _dma_virtual: usize) -> bool { false }
-pub(crate) fn network_service_dhcp_exchange_is_complete(_dma_physical: u64, _dma_virtual: usize) -> bool { false }
-pub(crate) fn network_service_egress_transmit_count_is_complete(_dma_physical: u64, _dma_virtual: usize, _completed: u16) -> bool { false }
-pub(crate) fn network_service_icmp_exchange_is_complete(_dma_physical: u64, _dma_virtual: usize) -> bool { false }
-pub(crate) fn network_service_transmit_is_complete(_dma_physical: u64, _dma_virtual: usize) -> bool { false }
-pub(crate) fn prepare_network_for_isolated_service(_device: VirtioNetworkDevice, _common_mapping: MmioMapping) -> bool { false }
-pub(crate) fn queue_zero_notification_register(_device: VirtioBlockDevice, _mapping: MmioMapping) -> Option<u64> { None }
+pub(crate) fn advance_isolated_interrupt_wait(
+    _domain: u64,
+    _completed_request: u64,
+    _next_request: u64,
+) -> bool {
+    false
+}
+pub(crate) fn arm_isolated_device_interrupt(
+    _device: VirtioBlockDevice,
+    _mapping: MmioMapping,
+    _msix_mapping: MmioMapping,
+    _apic: &super::apic::LocalApic,
+    _domain: u64,
+    _request: u64,
+) -> bool {
+    false
+}
+pub(crate) fn arm_isolated_network_tx_interrupt(
+    _device: VirtioNetworkDevice,
+    _common_mapping: MmioMapping,
+    _msix_mapping: MmioMapping,
+    _apic: &super::apic::LocalApic,
+    _domain: u64,
+    _request: u64,
+    _receive: bool,
+) -> bool {
+    false
+}
+pub(crate) fn complete_isolated_interrupt_wait(
+    _device: VirtioBlockDevice,
+    _msix_mapping: MmioMapping,
+    _domain: u64,
+    _request: u64,
+    _notified: bool,
+) -> IsolatedInterruptCompletion {
+    IsolatedInterruptCompletion::Failed
+}
+pub(crate) fn force_next_notified_wait_timeout(_domain: u64, _request: u64) -> bool {
+    false
+}
+pub(crate) fn isolated_interrupt_wait_ready(
+    _device: VirtioBlockDevice,
+    _mapping: MmioMapping,
+    _domain: u64,
+    _request: u64,
+    _dma_physical: u64,
+) -> bool {
+    false
+}
+pub(crate) fn network_empty_queues_are_bound(
+    _device: VirtioNetworkDevice,
+    _common_mapping: MmioMapping,
+    _dma_physical: u64,
+    _require_bus_master: bool,
+) -> bool {
+    false
+}
+pub(crate) fn network_interrupt_queues_are_bound(
+    _device: VirtioNetworkDevice,
+    _common_mapping: MmioMapping,
+    _dma_physical: u64,
+    _require_bus_master: bool,
+) -> bool {
+    false
+}
+pub(crate) fn network_service_arp_exchange_is_complete(
+    _dma_physical: u64,
+    _dma_virtual: usize,
+) -> bool {
+    false
+}
+pub(crate) fn network_service_arp_reuse_is_complete(
+    _dma_physical: u64,
+    _dma_virtual: usize,
+) -> bool {
+    false
+}
+pub(crate) fn network_service_dhcp_exchange_is_complete(
+    _dma_physical: u64,
+    _dma_virtual: usize,
+) -> bool {
+    false
+}
+pub(crate) fn network_service_egress_transmit_count_is_complete(
+    _dma_physical: u64,
+    _dma_virtual: usize,
+    _completed: u16,
+) -> bool {
+    false
+}
+pub(crate) fn network_service_icmp_exchange_is_complete(
+    _dma_physical: u64,
+    _dma_virtual: usize,
+) -> bool {
+    false
+}
+pub(crate) fn network_service_transmit_is_complete(
+    _dma_physical: u64,
+    _dma_virtual: usize,
+) -> bool {
+    false
+}
+pub(crate) fn prepare_network_for_isolated_service(
+    _device: VirtioNetworkDevice,
+    _common_mapping: MmioMapping,
+) -> bool {
+    false
+}
+pub(crate) fn queue_zero_notification_register(
+    _device: VirtioBlockDevice,
+    _mapping: MmioMapping,
+) -> Option<u64> {
+    None
+}
 
 pub(crate) fn probe_virtio_mmio() -> usize {
     const BASE: usize = 0x0a00_0000;
@@ -263,22 +654,59 @@ pub(crate) fn probe_virtio_mmio() -> usize {
 
 #[repr(C, align(16))]
 #[derive(Clone, Copy)]
-struct VqDesc { addr: u64, len: u32, flags: u16, next: u16 }
+struct VqDesc {
+    addr: u64,
+    len: u32,
+    flags: u16,
+    next: u16,
+}
 #[repr(C, align(2))]
-struct VqAvail { flags: u16, idx: u16, ring: [u16; 8], used_event: u16 }
+struct VqAvail {
+    flags: u16,
+    idx: u16,
+    ring: [u16; 8],
+    used_event: u16,
+}
 #[repr(C, align(4))]
 #[derive(Clone, Copy, Default)]
-struct VqUsedElem { id: u32, len: u32 }
+struct VqUsedElem {
+    id: u32,
+    len: u32,
+}
 #[repr(C, align(4))]
-struct VqUsed { flags: u16, idx: u16, ring: [VqUsedElem; 8], avail_event: u16 }
+struct VqUsed {
+    flags: u16,
+    idx: u16,
+    ring: [VqUsedElem; 8],
+    avail_event: u16,
+}
 
-static mut RNG_DESC: [VqDesc; 8] = [VqDesc { addr: 0, len: 0, flags: 0, next: 0 }; 8];
-static mut RNG_AVAIL: VqAvail = VqAvail { flags: 0, idx: 0, ring: [0; 8], used_event: 0 };
-static mut RNG_USED: VqUsed = VqUsed { flags: 0, idx: 0, ring: [VqUsedElem { id: 0, len: 0 }; 8], avail_event: 0 };
+static mut RNG_DESC: [VqDesc; 8] = [VqDesc {
+    addr: 0,
+    len: 0,
+    flags: 0,
+    next: 0,
+}; 8];
+static mut RNG_AVAIL: VqAvail = VqAvail {
+    flags: 0,
+    idx: 0,
+    ring: [0; 8],
+    used_event: 0,
+};
+static mut RNG_USED: VqUsed = VqUsed {
+    flags: 0,
+    idx: 0,
+    ring: [VqUsedElem { id: 0, len: 0 }; 8],
+    avail_event: 0,
+};
 static mut RNG_BUF: [u8; 16] = [0; 16];
 
-fn mmio32(base: usize, off: usize) -> u32 { unsafe { core::ptr::read_volatile((base + off) as *const u32) } }
-fn mmio32w(base: usize, off: usize, v: u32) { unsafe { core::ptr::write_volatile((base + off) as *mut u32, v) } }
+fn mmio32(base: usize, off: usize) -> u32 {
+    unsafe { core::ptr::read_volatile((base + off) as *const u32) }
+}
+fn mmio32w(base: usize, off: usize, v: u32) {
+    unsafe { core::ptr::write_volatile((base + off) as *mut u32, v) }
+}
 
 pub(crate) fn virtio_rng_smoke() -> bool {
     const BASE0: usize = 0x0a00_0000;
@@ -339,7 +767,9 @@ pub(crate) fn virtio_rng_smoke() -> bool {
         RNG_USED.idx = 0;
         RNG_AVAIL.idx = 0;
         RNG_AVAIL.flags = 0;
-        for b in RNG_BUF.iter_mut() { *b = 0; }
+        for b in RNG_BUF.iter_mut() {
+            *b = 0;
+        }
         let desc = core::ptr::addr_of!(RNG_DESC) as u64;
         let avail = core::ptr::addr_of!(RNG_AVAIL) as u64;
         let used = core::ptr::addr_of!(RNG_USED) as u64;
@@ -352,7 +782,12 @@ pub(crate) fn virtio_rng_smoke() -> bool {
         mmio32w(base, 0x044, 1); // queue ready
 
         // one descriptor: device-writable buffer
-        RNG_DESC[0] = VqDesc { addr: core::ptr::addr_of!(RNG_BUF) as u64, len: RNG_BUF.len() as u32, flags: 2 /* WRITE */, next: 0 };
+        RNG_DESC[0] = VqDesc {
+            addr: core::ptr::addr_of!(RNG_BUF) as u64,
+            len: RNG_BUF.len() as u32,
+            flags: 2, /* WRITE */
+            next: 0,
+        };
         RNG_AVAIL.ring[0] = 0;
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
         RNG_AVAIL.idx = 1;
@@ -367,11 +802,17 @@ pub(crate) fn virtio_rng_smoke() -> bool {
             let len = unsafe { core::ptr::read_volatile(&RNG_USED.ring[0].len) };
             let mut nonzero = false;
             for i in 0..(len as usize).min(16) {
-                if unsafe { core::ptr::read_volatile(&RNG_BUF[i]) } != 0 { nonzero = true; }
+                if unsafe { core::ptr::read_volatile(&RNG_BUF[i]) } != 0 {
+                    nonzero = true;
+                }
             }
             crate::serial_write("ginux: aarch64 virtio-rng bytes=");
             crate::serial_write_u64(len as u64);
-            crate::serial_write(nonzero.then_some(" nonzero=1\r\n").unwrap_or(" nonzero=0\r\n"));
+            crate::serial_write(
+                nonzero
+                    .then_some(" nonzero=1\r\n")
+                    .unwrap_or(" nonzero=0\r\n"),
+            );
             // DRIVER_OK
             mmio32w(base, 0x070, status | 4);
             return len > 0;
@@ -382,21 +823,56 @@ pub(crate) fn virtio_rng_smoke() -> bool {
     false
 }
 
-static mut BLK_DESC: [VqDesc; 8] = [VqDesc { addr: 0, len: 0, flags: 0, next: 0 }; 8];
-static mut BLK_AVAIL: VqAvail = VqAvail { flags: 0, idx: 0, ring: [0; 8], used_event: 0 };
-static mut BLK_USED: VqUsed = VqUsed { flags: 0, idx: 0, ring: [VqUsedElem { id: 0, len: 0 }; 8], avail_event: 0 };
+static mut BLK_DESC: [VqDesc; 8] = [VqDesc {
+    addr: 0,
+    len: 0,
+    flags: 0,
+    next: 0,
+}; 8];
+static mut BLK_AVAIL: VqAvail = VqAvail {
+    flags: 0,
+    idx: 0,
+    ring: [0; 8],
+    used_event: 0,
+};
+static mut BLK_USED: VqUsed = VqUsed {
+    flags: 0,
+    idx: 0,
+    ring: [VqUsedElem { id: 0, len: 0 }; 8],
+    avail_event: 0,
+};
 #[repr(C)]
-struct BlkReq { ty: u32, reserved: u32, sector: u64 }
-static mut BLK_REQ: BlkReq = BlkReq { ty: 0, reserved: 0, sector: 0 };
+struct BlkReq {
+    ty: u32,
+    reserved: u32,
+    sector: u64,
+}
+static mut BLK_REQ: BlkReq = BlkReq {
+    ty: 0,
+    reserved: 0,
+    sector: 0,
+};
 static mut BLK_DATA: [u8; 512] = [0; 512];
 static mut BLK_STATUS: [u8; 1] = [0xFF];
 
-fn bar_read8(address: usize) -> u8 { unsafe { core::ptr::read_volatile(address as *const u8) } }
-fn bar_read16(address: usize) -> u16 { unsafe { core::ptr::read_volatile(address as *const u16) } }
-fn bar_read32(address: usize) -> u32 { unsafe { core::ptr::read_volatile(address as *const u32) } }
-fn bar_write8(address: usize, value: u8) { unsafe { core::ptr::write_volatile(address as *mut u8, value) } }
-fn bar_write16(address: usize, value: u16) { unsafe { core::ptr::write_volatile(address as *mut u16, value) } }
-fn bar_write32(address: usize, value: u32) { unsafe { core::ptr::write_volatile(address as *mut u32, value) } }
+fn bar_read8(address: usize) -> u8 {
+    unsafe { core::ptr::read_volatile(address as *const u8) }
+}
+fn bar_read16(address: usize) -> u16 {
+    unsafe { core::ptr::read_volatile(address as *const u16) }
+}
+fn bar_read32(address: usize) -> u32 {
+    unsafe { core::ptr::read_volatile(address as *const u32) }
+}
+fn bar_write8(address: usize, value: u8) {
+    unsafe { core::ptr::write_volatile(address as *mut u8, value) }
+}
+fn bar_write16(address: usize, value: u16) {
+    unsafe { core::ptr::write_volatile(address as *mut u16, value) }
+}
+fn bar_write32(address: usize, value: u32) {
+    unsafe { core::ptr::write_volatile(address as *mut u32, value) }
+}
 fn bar_write64(address: usize, value: u64) {
     bar_write32(address, value as u32);
     bar_write32(address + 4, (value >> 32) as u32);
@@ -522,6 +998,17 @@ impl BlkTransport {
 pub(crate) struct VirtioBlk {
     transport: BlkTransport,
     queue_size: u16,
+    interrupt_driven: bool,
+}
+
+static BLK_MSIX_LPI: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static BLK_COMPLETION: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Called from the IRQ path for every delivered LPI.
+pub(crate) fn notify_lpi(irq: u32) {
+    if irq as u64 == BLK_MSIX_LPI.load(core::sync::atomic::Ordering::Relaxed) {
+        BLK_COMPLETION.store(true, core::sync::atomic::Ordering::Release);
+    }
 }
 
 impl VirtioBlk {
@@ -571,7 +1058,11 @@ impl VirtioBlk {
             transport.set_queue_addresses(desc, avail, used);
             transport.set_queue_ready();
         }
-        Some(Self { transport, queue_size })
+        Some(Self {
+            transport,
+            queue_size,
+            interrupt_driven: msix_vector.is_some(),
+        })
     }
 
     /// Resets the device so its queue stops referencing the shared rings.
@@ -583,7 +1074,11 @@ impl VirtioBlk {
     /// success.
     fn read_block(&mut self, sector: u64, output: &mut [u8; 512]) -> bool {
         unsafe {
-            BLK_REQ = BlkReq { ty: 0, reserved: 0, sector };
+            BLK_REQ = BlkReq {
+                ty: 0,
+                reserved: 0,
+                sector,
+            };
             BLK_STATUS[0] = 0xFF;
             BLK_DESC[0] = VqDesc {
                 addr: core::ptr::addr_of!(BLK_REQ) as u64,
@@ -605,22 +1100,44 @@ impl VirtioBlk {
             };
             let slot = (BLK_AVAIL.idx % self.queue_size) as usize;
             BLK_AVAIL.ring[slot] = 0;
+            if self.interrupt_driven {
+                BLK_COMPLETION.store(false, core::sync::atomic::Ordering::Release);
+            }
             core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
             let target = BLK_AVAIL.idx.wrapping_add(1);
             BLK_AVAIL.idx = target;
             core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
             self.transport.notify(0);
-            for _ in 0..10_000_000u32 {
-                if core::ptr::read_volatile(&BLK_USED.idx) == target {
-                    self.transport.acknowledge_interrupt();
-                    if core::ptr::read_volatile(&BLK_STATUS[0]) != 0 {
-                        return false;
+            if self.interrupt_driven {
+                // Completion must be signalled by the MSI-X interrupt.
+                let mut interrupted = false;
+                for _ in 0..10_000_000u32 {
+                    if BLK_COMPLETION.swap(false, core::sync::atomic::Ordering::AcqRel) {
+                        interrupted = true;
+                        break;
                     }
-                    output.copy_from_slice(&*core::ptr::addr_of!(BLK_DATA));
-                    return true;
+                    core::hint::spin_loop();
                 }
-                core::hint::spin_loop();
+                if !interrupted || core::ptr::read_volatile(&BLK_USED.idx) != target {
+                    return false;
+                }
+            } else {
+                for _ in 0..10_000_000u32 {
+                    if core::ptr::read_volatile(&BLK_USED.idx) == target {
+                        break;
+                    }
+                    core::hint::spin_loop();
+                }
+                if core::ptr::read_volatile(&BLK_USED.idx) != target {
+                    return false;
+                }
             }
+            self.transport.acknowledge_interrupt();
+            if core::ptr::read_volatile(&BLK_STATUS[0]) != 0 {
+                return false;
+            }
+            output.copy_from_slice(&*core::ptr::addr_of!(BLK_DATA));
+            return true;
         }
         crate::serial_write("ginux: aarch64 virtio-blk timeout used=");
         crate::serial_write_u64(unsafe { core::ptr::read_volatile(&BLK_USED.idx) } as u64);
@@ -685,11 +1202,13 @@ fn read_fat_file<R: super::fat::SectorReader>(
     volume.read_file(reader, cluster, size, output)
 }
 
-/// Programs the virtio-pci MSI-X vector 0 to the ITS translation register and
-/// proves a real device interrupt is delivered as an LPI.
+/// Programs two virtio-pci MSI-X vectors to distinct ITS event IDs and proves
+/// each real device interrupt is delivered as its own LPI with interrupt-driven
+/// block completion.
 pub(crate) fn virtio_pci_msix_smoke() -> bool {
     // GITS_TRANSLATER is at ITS base + 0x10000 (translation frame) + 0x40.
     const GITS_TRANSLATER: u64 = 0x0809_0040;
+    const BASE_LPI: u64 = 8193;
     let Some(pci) = super::pcie::find_virtio_block() else {
         crate::serial_write("ginux: aarch64 MSI-X no PCI function\r\n");
         return false;
@@ -698,43 +1217,48 @@ pub(crate) fn virtio_pci_msix_smoke() -> bool {
         crate::serial_write("ginux: aarch64 MSI-X no capability\r\n");
         return false;
     };
-    if entries == 0
+    if entries < 2
         || !crate::arch::current::paging::map_identity_device_range(table_address, 0x1000)
     {
         crate::serial_write("ginux: aarch64 MSI-X table unavailable\r\n");
         return false;
     }
-    if !pci.program_msix_entry(0, GITS_TRANSLATER, 0) || !pci.set_msix_enabled(true) {
+    let mut programmed = true;
+    for vector in 0..2u16 {
+        programmed &= pci.program_msix_entry(vector, GITS_TRANSLATER, vector as u32);
+    }
+    if !programmed || !pci.set_msix_enabled(true) {
         crate::serial_write("ginux: aarch64 MSI-X programming failed\r\n");
         return false;
     }
-    let Some(mut device) = VirtioBlk::init_with_vector(BlkTransport::Pci(pci), Some(0)) else {
-        let _ = pci.set_msix_enabled(false);
-        crate::serial_write("ginux: aarch64 MSI-X virtio init failed\r\n");
-        return false;
-    };
-    let before = super::gic::lpi_count();
-    let mut data = [0u8; 512];
-    let read_ok = device.read_block(0, &mut data);
-    let mut delivered = false;
-    for _ in 0..100_000u32 {
-        if super::gic::lpi_count() > before {
-            delivered = true;
+
+    let mut reads = [false; 2];
+    let mut lpIs = [0u64; 2];
+    for vector in 0..2u16 {
+        BLK_MSIX_LPI.store(
+            BASE_LPI + vector as u64,
+            core::sync::atomic::Ordering::Relaxed,
+        );
+        let Some(mut device) = VirtioBlk::init_with_vector(BlkTransport::Pci(pci), Some(vector))
+        else {
             break;
-        }
-        core::hint::spin_loop();
+        };
+        let mut data = [0u8; 512];
+        reads[vector as usize] = device.read_block(0, &mut data);
+        lpIs[vector as usize] = super::gic::lpi_last();
+        device.reset();
     }
-    let last = super::gic::lpi_last();
-    device.reset();
     let _ = pci.set_msix_enabled(false);
-    crate::serial_write("ginux: aarch64 MSI-X read=");
-    crate::serial_write_u64(if read_ok { 1 } else { 0 });
-    crate::serial_write(" delivered=");
-    crate::serial_write_u64(if delivered { 1 } else { 0 });
+    crate::serial_write("ginux: aarch64 MSI-X vector0 read=");
+    crate::serial_write_u64(if reads[0] { 1 } else { 0 });
     crate::serial_write(" lpi=");
-    crate::serial_write_u64(last);
+    crate::serial_write_u64(lpIs[0]);
+    crate::serial_write(" vector1 read=");
+    crate::serial_write_u64(if reads[1] { 1 } else { 0 });
+    crate::serial_write(" lpi=");
+    crate::serial_write_u64(lpIs[1]);
     crate::serial_write("\r\n");
-    if read_ok && delivered && last == 8193 {
+    if reads[0] && reads[1] && lpIs[0] == BASE_LPI && lpIs[1] == BASE_LPI + 1 {
         crate::serial_write("ginux: aarch64 MSI-X LPI OK\r\n");
         true
     } else {
@@ -753,7 +1277,9 @@ pub(crate) fn load_file_from_fat_disk(name: &[u8; 11], output: &mut [u8]) -> Opt
         if mmio32(base, 0x000) != 0x7472_6976 || mmio32(base, 0x008) != 2 {
             continue;
         }
-        let Some(mut device) = VirtioBlk::init(BlkTransport::Mmio { base }) else { continue; };
+        let Some(mut device) = VirtioBlk::init(BlkTransport::Mmio { base }) else {
+            continue;
+        };
         let result = read_fat_file(&mut device, name, output);
         device.reset();
         if let Some(length) = result {
@@ -772,13 +1298,43 @@ pub(crate) fn load_file_from_fat_disk(name: &[u8; 11], output: &mut [u8]) -> Opt
     None
 }
 
-static mut NET_RX_DESC: [VqDesc; 8] = [VqDesc { addr: 0, len: 0, flags: 0, next: 0 }; 8];
-static mut NET_RX_AVAIL: VqAvail = VqAvail { flags: 0, idx: 0, ring: [0; 8], used_event: 0 };
-static mut NET_RX_USED: VqUsed = VqUsed { flags: 0, idx: 0, ring: [VqUsedElem { id: 0, len: 0 }; 8], avail_event: 0 };
+static mut NET_RX_DESC: [VqDesc; 8] = [VqDesc {
+    addr: 0,
+    len: 0,
+    flags: 0,
+    next: 0,
+}; 8];
+static mut NET_RX_AVAIL: VqAvail = VqAvail {
+    flags: 0,
+    idx: 0,
+    ring: [0; 8],
+    used_event: 0,
+};
+static mut NET_RX_USED: VqUsed = VqUsed {
+    flags: 0,
+    idx: 0,
+    ring: [VqUsedElem { id: 0, len: 0 }; 8],
+    avail_event: 0,
+};
 static mut NET_RX_BUF: [u8; 2048] = [0; 2048];
-static mut NET_TX_DESC: [VqDesc; 8] = [VqDesc { addr: 0, len: 0, flags: 0, next: 0 }; 8];
-static mut NET_TX_AVAIL: VqAvail = VqAvail { flags: 0, idx: 0, ring: [0; 8], used_event: 0 };
-static mut NET_TX_USED: VqUsed = VqUsed { flags: 0, idx: 0, ring: [VqUsedElem { id: 0, len: 0 }; 8], avail_event: 0 };
+static mut NET_TX_DESC: [VqDesc; 8] = [VqDesc {
+    addr: 0,
+    len: 0,
+    flags: 0,
+    next: 0,
+}; 8];
+static mut NET_TX_AVAIL: VqAvail = VqAvail {
+    flags: 0,
+    idx: 0,
+    ring: [0; 8],
+    used_event: 0,
+};
+static mut NET_TX_USED: VqUsed = VqUsed {
+    flags: 0,
+    idx: 0,
+    ring: [VqUsedElem { id: 0, len: 0 }; 8],
+    avail_event: 0,
+};
 static mut NET_TX: [u8; 64] = [0; 64];
 
 pub(crate) fn virtio_net_smoke() -> bool {
@@ -787,38 +1343,71 @@ pub(crate) fn virtio_net_smoke() -> bool {
     let mut base = 0usize;
     for i in 0..32usize {
         let b = BASE0 + i * STRIDE;
-        if mmio32(b, 0x000) == 0x7472_6976 && mmio32(b, 0x008) == 1 { base = b; break; }
+        if mmio32(b, 0x000) == 0x7472_6976 && mmio32(b, 0x008) == 1 {
+            base = b;
+            break;
+        }
     }
-    if base == 0 { crate::serial_write("ginux: aarch64 virtio-net not found\r\n"); return false; }
-    if mmio32(base, 0x004) != 2 { crate::serial_write("ginux: aarch64 virtio-net unsupported version\r\n"); return false; }
+    if base == 0 {
+        crate::serial_write("ginux: aarch64 virtio-net not found\r\n");
+        return false;
+    }
+    if mmio32(base, 0x004) != 2 {
+        crate::serial_write("ginux: aarch64 virtio-net unsupported version\r\n");
+        return false;
+    }
     mmio32w(base, 0x070, 0);
     mmio32w(base, 0x070, 1);
     mmio32w(base, 0x070, 1 | 2);
-    mmio32w(base, 0x014, 1); let f1 = mmio32(base, 0x010);
-    mmio32w(base, 0x024, 1); mmio32w(base, 0x020, f1 & 1);
-    mmio32w(base, 0x014, 0); mmio32w(base, 0x024, 0); mmio32w(base, 0x020, 0);
+    mmio32w(base, 0x014, 1);
+    let f1 = mmio32(base, 0x010);
+    mmio32w(base, 0x024, 1);
+    mmio32w(base, 0x020, f1 & 1);
+    mmio32w(base, 0x014, 0);
+    mmio32w(base, 0x024, 0);
+    mmio32w(base, 0x020, 0);
     let mut status = 1u32 | 2 | 8;
     mmio32w(base, 0x070, status);
-    if (mmio32(base, 0x070) & 8) == 0 { crate::serial_write("ginux: aarch64 virtio-net features not ok\r\n"); mmio32w(base, 0x070, 128); return false; }
-    status |= 4; mmio32w(base, 0x070, status);
+    if (mmio32(base, 0x070) & 8) == 0 {
+        crate::serial_write("ginux: aarch64 virtio-net features not ok\r\n");
+        mmio32w(base, 0x070, 128);
+        return false;
+    }
+    status |= 4;
+    mmio32w(base, 0x070, status);
 
     unsafe {
         // RX queue 0
         mmio32w(base, 0x030, 0);
         let qmax = mmio32(base, 0x034);
-        if qmax == 0 { crate::serial_write("ginux: aarch64 virtio-net no rx queue\r\n"); return false; }
+        if qmax == 0 {
+            crate::serial_write("ginux: aarch64 virtio-net no rx queue\r\n");
+            return false;
+        }
         let qsize = core::cmp::min(qmax, 8);
         mmio32w(base, 0x038, qsize);
-        NET_RX_USED.idx = 0; NET_RX_AVAIL.idx = 0; NET_RX_AVAIL.flags = 0;
-        for b in NET_RX_BUF.iter_mut() { *b = 0; }
+        NET_RX_USED.idx = 0;
+        NET_RX_AVAIL.idx = 0;
+        NET_RX_AVAIL.flags = 0;
+        for b in NET_RX_BUF.iter_mut() {
+            *b = 0;
+        }
         let desc = core::ptr::addr_of!(NET_RX_DESC) as u64;
         let avail = core::ptr::addr_of!(NET_RX_AVAIL) as u64;
         let used = core::ptr::addr_of!(NET_RX_USED) as u64;
-        mmio32w(base, 0x080, desc as u32); mmio32w(base, 0x084, (desc >> 32) as u32);
-        mmio32w(base, 0x090, avail as u32); mmio32w(base, 0x094, (avail >> 32) as u32);
-        mmio32w(base, 0x0a0, used as u32);  mmio32w(base, 0x0a4, (used >> 32) as u32);
+        mmio32w(base, 0x080, desc as u32);
+        mmio32w(base, 0x084, (desc >> 32) as u32);
+        mmio32w(base, 0x090, avail as u32);
+        mmio32w(base, 0x094, (avail >> 32) as u32);
+        mmio32w(base, 0x0a0, used as u32);
+        mmio32w(base, 0x0a4, (used >> 32) as u32);
         mmio32w(base, 0x044, 1);
-        NET_RX_DESC[0] = VqDesc { addr: core::ptr::addr_of!(NET_RX_BUF) as u64, len: NET_RX_BUF.len() as u32, flags: 2 /* WRITE */, next: 0 };
+        NET_RX_DESC[0] = VqDesc {
+            addr: core::ptr::addr_of!(NET_RX_BUF) as u64,
+            len: NET_RX_BUF.len() as u32,
+            flags: 2, /* WRITE */
+            next: 0,
+        };
         NET_RX_AVAIL.ring[0] = 0;
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
         NET_RX_AVAIL.idx = 1;
@@ -828,22 +1417,45 @@ pub(crate) fn virtio_net_smoke() -> bool {
         // TX queue 1
         mmio32w(base, 0x030, 1);
         let qmax = mmio32(base, 0x034);
-        if qmax == 0 { crate::serial_write("ginux: aarch64 virtio-net no tx queue\r\n"); return false; }
+        if qmax == 0 {
+            crate::serial_write("ginux: aarch64 virtio-net no tx queue\r\n");
+            return false;
+        }
         let qsize = core::cmp::min(qmax, 8);
         mmio32w(base, 0x038, qsize);
-        NET_TX_USED.idx = 0; NET_TX_AVAIL.idx = 0; NET_TX_AVAIL.flags = 0;
-        for b in NET_TX.iter_mut() { *b = 0; }
-        for i in 10..16 { NET_TX[i] = 0xff; }
-        NET_TX[16]=0x02; NET_TX[17]=0x00; NET_TX[18]=0x00; NET_TX[19]=0x00; NET_TX[20]=0x00; NET_TX[21]=0x01;
-        NET_TX[22]=0x08; NET_TX[23]=0x06;
+        NET_TX_USED.idx = 0;
+        NET_TX_AVAIL.idx = 0;
+        NET_TX_AVAIL.flags = 0;
+        for b in NET_TX.iter_mut() {
+            *b = 0;
+        }
+        for i in 10..16 {
+            NET_TX[i] = 0xff;
+        }
+        NET_TX[16] = 0x02;
+        NET_TX[17] = 0x00;
+        NET_TX[18] = 0x00;
+        NET_TX[19] = 0x00;
+        NET_TX[20] = 0x00;
+        NET_TX[21] = 0x01;
+        NET_TX[22] = 0x08;
+        NET_TX[23] = 0x06;
         let desc = core::ptr::addr_of!(NET_TX_DESC) as u64;
         let avail = core::ptr::addr_of!(NET_TX_AVAIL) as u64;
         let used = core::ptr::addr_of!(NET_TX_USED) as u64;
-        mmio32w(base, 0x080, desc as u32); mmio32w(base, 0x084, (desc >> 32) as u32);
-        mmio32w(base, 0x090, avail as u32); mmio32w(base, 0x094, (avail >> 32) as u32);
-        mmio32w(base, 0x0a0, used as u32);  mmio32w(base, 0x0a4, (used >> 32) as u32);
+        mmio32w(base, 0x080, desc as u32);
+        mmio32w(base, 0x084, (desc >> 32) as u32);
+        mmio32w(base, 0x090, avail as u32);
+        mmio32w(base, 0x094, (avail >> 32) as u32);
+        mmio32w(base, 0x0a0, used as u32);
+        mmio32w(base, 0x0a4, (used >> 32) as u32);
         mmio32w(base, 0x044, 1);
-        NET_TX_DESC[0] = VqDesc { addr: core::ptr::addr_of!(NET_TX) as u64, len: NET_TX.len() as u32, flags: 0, next: 0 };
+        NET_TX_DESC[0] = VqDesc {
+            addr: core::ptr::addr_of!(NET_TX) as u64,
+            len: NET_TX.len() as u32,
+            flags: 0,
+            next: 0,
+        };
         NET_TX_AVAIL.ring[0] = 0;
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
         NET_TX_AVAIL.idx = 1;
@@ -856,9 +1468,15 @@ pub(crate) fn virtio_net_smoke() -> bool {
     for _ in 0..10_000_000u32 {
         let tu = unsafe { core::ptr::read_volatile(&NET_TX_USED.idx) };
         let ru = unsafe { core::ptr::read_volatile(&NET_RX_USED.idx) };
-        if tu >= 1 { tx_ok = true; }
-        if ru > rx_used { rx_used = ru; }
-        if tx_ok { break; }
+        if tu >= 1 {
+            tx_ok = true;
+        }
+        if ru > rx_used {
+            rx_used = ru;
+        }
+        if tx_ok {
+            break;
+        }
         core::hint::spin_loop();
     }
     crate::serial_write("ginux: aarch64 virtio-net tx used=");

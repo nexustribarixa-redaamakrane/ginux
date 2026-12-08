@@ -32,24 +32,56 @@ const GICR_ICACTIVER0: usize = GICR_SGI_BASE + 0x380;
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static VERSION: AtomicU8 = AtomicU8::new(0); // 2 or 3
 
-unsafe fn mmio_write32(base: usize, offset: usize, value: u32) { write_volatile((base + offset) as *mut u32, value); }
-unsafe fn mmio_read32(base: usize, offset: usize) -> u32 { read_volatile((base + offset) as *const u32) }
+unsafe fn mmio_write32(base: usize, offset: usize, value: u32) {
+    write_volatile((base + offset) as *mut u32, value);
+}
+unsafe fn mmio_read32(base: usize, offset: usize) -> u32 {
+    read_volatile((base + offset) as *const u32)
+}
 
-fn gicv3() -> bool { VERSION.load(Ordering::Acquire) == 3 }
+fn gicv3() -> bool {
+    VERSION.load(Ordering::Acquire) == 3
+}
 
-unsafe fn gicd_write(o: usize, v: u32) { mmio_write32(GICD_BASE, o, v); }
-unsafe fn gicd_read(o: usize) -> u32 { mmio_read32(GICD_BASE, o) }
-unsafe fn gicc_write(o: usize, v: u32) { mmio_write32(GICC_BASE, o, v); }
-unsafe fn gicc_read(o: usize) -> u32 { mmio_read32(GICC_BASE, o) }
+unsafe fn gicd_write(o: usize, v: u32) {
+    mmio_write32(GICD_BASE, o, v);
+}
+unsafe fn gicd_read(o: usize) -> u32 {
+    mmio_read32(GICD_BASE, o)
+}
+unsafe fn gicc_write(o: usize, v: u32) {
+    mmio_write32(GICC_BASE, o, v);
+}
+unsafe fn gicc_read(o: usize) -> u32 {
+    mmio_read32(GICC_BASE, o)
+}
 
-unsafe fn icc_sre_el1_write(v: u64) { core::arch::asm!("msr icc_sre_el1, {}", in(reg) v, options(nostack, preserves_flags)); }
-unsafe fn icc_pmr_el1_write(v: u64) { core::arch::asm!("msr icc_pmr_el1, {}", in(reg) v, options(nostack, preserves_flags)); }
-unsafe fn icc_igrpen1_el1_write(v: u64) { core::arch::asm!("msr icc_igrpen1_el1, {}", in(reg) v, options(nostack, preserves_flags)); }
-unsafe fn icc_iar1_el1_read() -> u64 { let v: u64; core::arch::asm!("mrs {}, icc_iar1_el1", out(reg) v, options(nostack, preserves_flags)); v }
-unsafe fn icc_eoir1_el1_write(v: u64) { core::arch::asm!("msr icc_eoir1_el1, {}", in(reg) v, options(nostack, preserves_flags)); }
-unsafe fn icc_ap0r0_write(v: u64) { core::arch::asm!("msr icc_ap0r0_el1, {}", in(reg) v, options(nostack, preserves_flags)); }
-unsafe fn icc_ap1r0_write(v: u64) { core::arch::asm!("msr icc_ap1r0_el1, {}", in(reg) v, options(nostack, preserves_flags)); }
-unsafe fn icc_ctlr_el1_write(v: u64) { core::arch::asm!("msr icc_ctlr_el1, {}", in(reg) v, options(nostack, preserves_flags)); }
+unsafe fn icc_sre_el1_write(v: u64) {
+    core::arch::asm!("msr icc_sre_el1, {}", in(reg) v, options(nostack, preserves_flags));
+}
+unsafe fn icc_pmr_el1_write(v: u64) {
+    core::arch::asm!("msr icc_pmr_el1, {}", in(reg) v, options(nostack, preserves_flags));
+}
+unsafe fn icc_igrpen1_el1_write(v: u64) {
+    core::arch::asm!("msr icc_igrpen1_el1, {}", in(reg) v, options(nostack, preserves_flags));
+}
+unsafe fn icc_iar1_el1_read() -> u64 {
+    let v: u64;
+    core::arch::asm!("mrs {}, icc_iar1_el1", out(reg) v, options(nostack, preserves_flags));
+    v
+}
+unsafe fn icc_eoir1_el1_write(v: u64) {
+    core::arch::asm!("msr icc_eoir1_el1, {}", in(reg) v, options(nostack, preserves_flags));
+}
+unsafe fn icc_ap0r0_write(v: u64) {
+    core::arch::asm!("msr icc_ap0r0_el1, {}", in(reg) v, options(nostack, preserves_flags));
+}
+unsafe fn icc_ap1r0_write(v: u64) {
+    core::arch::asm!("msr icc_ap1r0_el1, {}", in(reg) v, options(nostack, preserves_flags));
+}
+unsafe fn icc_ctlr_el1_write(v: u64) {
+    core::arch::asm!("msr icc_ctlr_el1, {}", in(reg) v, options(nostack, preserves_flags));
+}
 
 unsafe fn init_gicv3() -> bool {
     // Wake redistributor 0
@@ -57,7 +89,9 @@ unsafe fn init_gicv3() -> bool {
     waker &= !(1 << 1); // clear ProcessorSleep
     mmio_write32(GICR_BASE, GICR_WAKER, waker);
     for _ in 0..100000 {
-        if mmio_read32(GICR_BASE, GICR_WAKER) & (1 << 2) == 0 { break; }
+        if mmio_read32(GICR_BASE, GICR_WAKER) & (1 << 2) == 0 {
+            break;
+        }
         core::hint::spin_loop();
     }
 
@@ -106,7 +140,9 @@ unsafe fn init_gicv2() -> bool {
     let typer = gicd_read(GICD_TYPER);
     let it_lines = ((typer & 0x1f) + 1) as usize;
     gicd_write(GICD_CTLR, 0);
-    for i in 0..it_lines { gicd_write(GICD_ISENABLER + i * 4, 0); }
+    for i in 0..it_lines {
+        gicd_write(GICD_ISENABLER + i * 4, 0);
+    }
     for i in 0..(it_lines * 8).min(1020) {
         let byte_off = i;
         let reg = GICD_IPRIORITYR + (byte_off & !3);
@@ -129,7 +165,9 @@ unsafe fn init_gicv2() -> bool {
 
 fn cpu_index() -> usize {
     let mpidr: u64;
-    unsafe { core::arch::asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nomem, nostack, preserves_flags));
+    }
     (mpidr & 0xff) as usize
 }
 
@@ -139,7 +177,9 @@ unsafe fn init_gicv3_cpu() {
     waker &= !(1 << 1);
     mmio_write32(base, GICR_WAKER, waker);
     for _ in 0..100000 {
-        if mmio_read32(base, GICR_WAKER) & (1 << 2) == 0 { break; }
+        if mmio_read32(base, GICR_WAKER) & (1 << 2) == 0 {
+            break;
+        }
         core::hint::spin_loop();
     }
     mmio_write32(base, GICR_IGROUPR0, 0xffff_ffff);
@@ -163,8 +203,16 @@ unsafe fn init_gicv2_cpu() {
 }
 
 pub(crate) fn init_cpu() {
-    if !INITIALIZED.load(Ordering::Acquire) { return; }
-    unsafe { if gicv3() { init_gicv3_cpu(); } else { init_gicv2_cpu(); } }
+    if !INITIALIZED.load(Ordering::Acquire) {
+        return;
+    }
+    unsafe {
+        if gicv3() {
+            init_gicv3_cpu();
+        } else {
+            init_gicv2_cpu();
+        }
+    }
 }
 
 pub(crate) fn init() -> bool {
@@ -231,7 +279,9 @@ pub(crate) fn enable_irq(irq: u32) {
 }
 
 pub(crate) fn acknowledge() -> u32 {
-    if !INITIALIZED.load(Ordering::Acquire) { return 1023; }
+    if !INITIALIZED.load(Ordering::Acquire) {
+        return 1023;
+    }
     unsafe {
         if gicv3() {
             icc_iar1_el1_read() as u32 & 0x00ff_ffff
@@ -242,7 +292,9 @@ pub(crate) fn acknowledge() -> u32 {
 }
 
 pub(crate) fn end_of_interrupt(irq: u32) {
-    if !INITIALIZED.load(Ordering::Acquire) { return; }
+    if !INITIALIZED.load(Ordering::Acquire) {
+        return;
+    }
     unsafe {
         if gicv3() {
             icc_eoir1_el1_write((irq & 0x00ff_ffff) as u64);
@@ -252,7 +304,9 @@ pub(crate) fn end_of_interrupt(irq: u32) {
     }
 }
 
-pub(crate) fn version() -> u8 { VERSION.load(Ordering::Acquire) }
+pub(crate) fn version() -> u8 {
+    VERSION.load(Ordering::Acquire)
+}
 
 #[derive(Clone, Copy)]
 #[repr(C, align(4096))]
@@ -306,8 +360,8 @@ unsafe fn init_lpi_tables() {
     // PROPBASER: PA + InnerShareable + WBWA + IDbits=13 (14 bits => 16K IDs, but 4K page is enough for minimal)
     let mut propbaser: u64 = prop & 0x000F_FFFF_FFFF_F000;
     propbaser |= 0x7 << 7; // InnerCache WBWA
-    propbaser |= 1 << 10;  // InnerShareable
-    propbaser |= 13;       // IDbits: 14 bits => 16KB config table
+    propbaser |= 1 << 10; // InnerShareable
+    propbaser |= 13; // IDbits: 14 bits => 16KB config table
     its_write64(rd, 0x0070, propbaser); // GICR_PROPBASER
     let mut pendbaser: u64 = pend & 0x000F_FFFF_FFFF_F000;
     pendbaser |= 0x7 << 7;
@@ -315,9 +369,11 @@ unsafe fn init_lpi_tables() {
     its_write64(rd, 0x0078, pendbaser); // GICR_PENDBASER
 
     // Priority + enabled for LPI 8192 and 8193.
+    // Priority + enabled for LPI 8192..8194 (event IDs 0 and 1).
     let lpi_cfg = core::ptr::addr_of_mut!(LPI_PROP[0]) as *mut u8;
     core::ptr::write_volatile(lpi_cfg, 0xA0 | 1);
     core::ptr::write_volatile(lpi_cfg.add(1), 0xA0 | 1);
+    core::ptr::write_volatile(lpi_cfg.add(2), 0xA0 | 1);
 
     // Enable LPIs: GICR_CTLR.EnableLPIs bit 0
     let ctlr = mmio_read32(rd, GICR_CTLR);
@@ -362,24 +418,34 @@ unsafe fn init_its() {
     mmio_write32(ITS, GITS_CTLR, 0);
 
     let mut baser0: u64 = (devtab & 0x0000_FFFF_FFFF_F000) as u64;
-    baser0 |= 1u64 << 63;  // Valid
-    baser0 |= 1u64 << 10;  // InnerShareable
-    baser0 |= 0u64 << 53;  // InnerCache
-    baser0 |= 0u64 << 59;  // OuterCache
-    baser0 |= 7u64 << 48;  // EntrySize-1 (8 bytes)
-    baser0 |= 1u64 << 56;  // Type = Devices
+    baser0 |= 1u64 << 63; // Valid
+    baser0 |= 1u64 << 10; // InnerShareable
+    baser0 |= 0u64 << 53; // InnerCache
+    baser0 |= 0u64 << 59; // OuterCache
+    baser0 |= 7u64 << 48; // EntrySize-1 (8 bytes)
+    baser0 |= 1u64 << 56; // Type = Devices
     its_write64(ITS, GITS_BASER0, baser0);
-    for _ in 0..100000 { if (mmio_read32(ITS, GITS_CTLR) & (1<<31)) == 0 { break; } core::hint::spin_loop(); } // wait RWP clear
+    for _ in 0..100000 {
+        if (mmio_read32(ITS, GITS_CTLR) & (1 << 31)) == 0 {
+            break;
+        }
+        core::hint::spin_loop();
+    } // wait RWP clear
 
     let mut baser1: u64 = (collect & 0x0000_FFFF_FFFF_F000) as u64;
-    baser1 |= 1u64 << 63;  // Valid
+    baser1 |= 1u64 << 63; // Valid
     baser1 |= 1u64 << 10;
     baser1 |= 0u64 << 53;
     baser1 |= 0u64 << 59;
     baser1 |= 7u64 << 48;
-    baser1 |= 4u64 << 56;  // Type = Collections
+    baser1 |= 4u64 << 56; // Type = Collections
     its_write64(ITS, GITS_BASER1, baser1);
-    for _ in 0..100000 { if (mmio_read32(ITS, GITS_CTLR) & (1<<31)) == 0 { break; } core::hint::spin_loop(); }
+    for _ in 0..100000 {
+        if (mmio_read32(ITS, GITS_CTLR) & (1 << 31)) == 0 {
+            break;
+        }
+        core::hint::spin_loop();
+    }
 
     let mut cbaser: u64 = (cmdq & 0x0000_FFFF_FFFF_F000) as u64;
     cbaser |= 1u64 << 63; // Valid
@@ -389,7 +455,12 @@ unsafe fn init_its() {
     cbaser |= 0; // size pages-1
     its_write64(ITS, GITS_CBASER, cbaser);
     its_write64(ITS, GITS_CWRITER, 0);
-    for _ in 0..100000 { if (mmio_read32(ITS, GITS_CTLR) & (1<<31)) == 0 { break; } core::hint::spin_loop(); }
+    for _ in 0..100000 {
+        if (mmio_read32(ITS, GITS_CTLR) & (1 << 31)) == 0 {
+            break;
+        }
+        core::hint::spin_loop();
+    }
 
     mmio32_set(ITS, GITS_CTLR, 1);
     let ctlr = mmio_read32(ITS, GITS_CTLR);
@@ -424,11 +495,15 @@ unsafe fn init_its() {
         0,
     );
     cmd += 1;
-    // MAPTI: event 0 -> LPI 8193 in collection 0.
+    // MAPTI: event 0 -> LPI 8193, event 1 -> LPI 8194, collection 0.
     its_cmd_write(cmd, 0x0a | (devid << 32), lpi << 32, 0, 0);
     cmd += 1;
-    // INV: drop cached translations for the event.
+    its_cmd_write(cmd, 0x0a | (devid << 32), ((lpi + 1) << 32) | 1, 0, 0);
+    cmd += 1;
+    // INV: drop cached translations for both events.
     its_cmd_write(cmd, 0x0c | (devid << 32), 0, 0, 0);
+    cmd += 1;
+    its_cmd_write(cmd, 0x0c | (devid << 32), 1, 0, 0);
     cmd += 1;
     // SYNC: wait for the configuration commands.
     its_cmd_write(cmd, 0x05, 0, 0, 0);

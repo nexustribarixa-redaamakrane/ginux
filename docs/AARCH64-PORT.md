@@ -39,9 +39,9 @@ Linux-style strategy of keeping architecture-specific code under
   SGI/PPI on GICv3. GICv3 runtime validated in QEMU smoke. The ITS command
   queue is functional: MAPC/MAPD/MAPTI/INV/SYNC/INT commands are processed and
   a translated LPI is delivered to and acknowledged by the CPU
-  (`ITS LPI OK`). A virtio-pci MSI-X vector is programmed to the ITS
-  translation register, and a real virtio-blk completion interrupt arrives as
-  LPI 8193 (`MSI-X LPI OK`).
+  (`ITS LPI OK`). Two virtio-pci MSI-X vectors are programmed to distinct ITS
+  event IDs, and both real virtio-blk completion interrupts arrive as LPI
+  8193/8194 with interrupt-driven completion (`MSI-X LPI OK`).
 - **Timer**: ARM generic virtual timer (PPI 27) initialized at 100 Hz; IRQ
   observed. Scheduler preemption hook wired to the timer IRQ. Bring-up run
   queues validated in QEMU: a 3-thread kernel-thread round robin, a 2-thread
@@ -68,7 +68,7 @@ Linux-style strategy of keeping architecture-specific code under
 
 ## Known Limitations
 
-- **MSI-X support is minimal**: one vector on one virtio-pci block device is
+- **MSI-X support is minimal**: two vectors on one virtio-pci block device are
   programmed; there is no general vector allocator, masking policy, or
   multi-device MSI-X support.
 - **Scheduler is bring-up grade**: the per-CPU round robin is AP-safe and
@@ -118,7 +118,8 @@ make test-aarch64-smoke
 
 ## Next Steps
 
-1. Generalize MSI-X: multiple vectors/devices and interrupt-driven virtio queues.
+1. Extend interrupt-driven completion to virtio-mmio/network queues and add
+   MSI-X support for more PCI devices.
 2. Extend the AP-safe run queue with priorities, blocking/wait states, and
    EL0 thread integration.
 3. Harden MMU: finer-grained page mappings, W^X, UEFI memory attributes, MMIO split.
