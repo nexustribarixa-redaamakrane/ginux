@@ -1316,7 +1316,7 @@ static mut NET_RX_USED: VqUsed = VqUsed {
     ring: [VqUsedElem { id: 0, len: 0 }; 8],
     avail_event: 0,
 };
-static mut NET_RX_BUFS: [[u8; 2048]; 4] = [[0; 2048]; 4];
+static mut NET_RX_BUFS: [[u8; 2048]; 8] = [[0; 2048]; 8];
 static mut NET_TX_DESC: [VqDesc; 8] = [VqDesc {
     addr: 0,
     len: 0,
@@ -1341,213 +1341,379 @@ fn mmio8(base: usize, offset: usize) -> u8 {
     unsafe { core::ptr::read_volatile((base + offset) as *const u8) }
 }
 
-/// Brings up the virtio-net RX/TX queues and performs a real ARP exchange
-/// with the QEMU user-network gateway (10.0.2.2), proving RX delivery.
-pub(crate) fn virtio_net_smoke() -> bool {
-    const BASE0: usize = 0x0a00_0000;
-    const STRIDE: usize = 0x200;
-    // With VIRTIO_F_VERSION_1 the header is virtio_net_hdr_mrg_rxbuf
-    // (12 bytes) even when MRG_RXBUF is not negotiated.
-    const HEADER: usize = 12;
-    let mut base = 0usize;
-    for i in 0..32usize {
-        let b = BASE0 + i * STRIDE;
-        if mmio32(b, 0x000) == 0x7472_6976 && mmio32(b, 0x008) == 1 {
-            base = b;
-            break;
+/// With VIRTIO_F_VERSION_1 the header is virtio_net_hdr_mrg_rxbuf (12 bytes)
+/// even when MRG_RXBUF is not negotiated.
+const NET_HEADER: usize = 12;
+
+struct VirtioNet {
+    base: usize,
+    queue_size: u16,
+    received: u16,
+    mac: [u8; 6],
+}
+
+impl VirtioNet {
+    fn init() -> Option<Self> {
+        const BASE0: usize = 0x0a00_0000;
+        const STRIDE: usize = 0x200;
+        let mut base = 0usize;
+        for index in 0..32usize {
+            let candidate = BASE0 + index * STRIDE;
+            if mmio32(candidate, 0x000) == 0x7472_6976 && mmio32(candidate, 0x008) == 1 {
+                base = candidate;
+                break;
+            }
         }
-    }
-    if base == 0 {
-        crate::serial_write("ginux: aarch64 virtio-net not found\r\n");
-        return false;
-    }
-    if mmio32(base, 0x004) != 2 {
-        crate::serial_write("ginux: aarch64 virtio-net unsupported version\r\n");
-        return false;
+        if base == 0 {
+            crate::serial_write("ginux: aarch64 virtio-net not found\r\n");
+            return None;
+        }
+        if mmio32(base, 0x004) != 2 {
+            crate::serial_write("ginux: aarch64 virtio-net unsupported version\r\n");
+            return None;
+        }
+
+        // Negotiate VIRTIO_F_VERSION_1 and VIRTIO_NET_F_MAC.
+        mmio32w(base, 0x070, 0);
+        mmio32w(base, 0x070, 1);
+        mmio32w(base, 0x070, 1 | 2);
+        mmio32w(base, 0x014, 0);
+        let features_low = mmio32(base, 0x010);
+        mmio32w(base, 0x014, 1);
+        let features_high = mmio32(base, 0x010);
+        mmio32w(base, 0x024, 1);
+        mmio32w(base, 0x020, features_high & 1); // VERSION_1
+        mmio32w(base, 0x024, 0);
+        mmio32w(base, 0x020, features_low & (1 << 5)); // MAC
+        let mut status = 1u32 | 2 | 8;
+        mmio32w(base, 0x070, status);
+        if (mmio32(base, 0x070) & 8) == 0 {
+            crate::serial_write("ginux: aarch64 virtio-net features not ok\r\n");
+            mmio32w(base, 0x070, 128);
+            return None;
+        }
+
+        let mut mac = [0u8; 6];
+        for (index, byte) in mac.iter_mut().enumerate() {
+            *byte = mmio8(base, 0x100 + index);
+        }
+        if mac == [0; 6] {
+            mac = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
+        }
+
+        let queue_size;
+        unsafe {
+            // RX queue 0.
+            mmio32w(base, 0x030, 0);
+            let queue_max = mmio32(base, 0x034);
+            if queue_max == 0 {
+                crate::serial_write("ginux: aarch64 virtio-net no rx queue\r\n");
+                return None;
+            }
+            queue_size = core::cmp::min(queue_max, 8) as u16;
+            mmio32w(base, 0x038, queue_size as u32);
+            NET_RX_USED.idx = 0;
+            NET_RX_AVAIL.idx = 0;
+            NET_RX_AVAIL.flags = 0;
+            let buffers = core::cmp::min(queue_size as usize, NET_RX_BUFS.len());
+            for index in 0..buffers {
+                for byte in NET_RX_BUFS[index].iter_mut() {
+                    *byte = 0;
+                }
+                NET_RX_DESC[index] = VqDesc {
+                    addr: core::ptr::addr_of!(NET_RX_BUFS[index]) as u64,
+                    len: NET_RX_BUFS[index].len() as u32,
+                    flags: 2, // device-writable
+                    next: 0,
+                };
+                NET_RX_AVAIL.ring[index] = index as u16;
+            }
+            let desc = core::ptr::addr_of!(NET_RX_DESC) as u64;
+            let avail = core::ptr::addr_of!(NET_RX_AVAIL) as u64;
+            let used = core::ptr::addr_of!(NET_RX_USED) as u64;
+            mmio32w(base, 0x080, desc as u32);
+            mmio32w(base, 0x084, (desc >> 32) as u32);
+            mmio32w(base, 0x090, avail as u32);
+            mmio32w(base, 0x094, (avail >> 32) as u32);
+            mmio32w(base, 0x0a0, used as u32);
+            mmio32w(base, 0x0a4, (used >> 32) as u32);
+            mmio32w(base, 0x044, 1);
+
+            // TX queue 1.
+            mmio32w(base, 0x030, 1);
+            let queue_max = mmio32(base, 0x034);
+            if queue_max == 0 {
+                crate::serial_write("ginux: aarch64 virtio-net no tx queue\r\n");
+                return None;
+            }
+            mmio32w(base, 0x038, core::cmp::min(queue_max, 8));
+            NET_TX_USED.idx = 0;
+            NET_TX_AVAIL.idx = 0;
+            NET_TX_AVAIL.flags = 0;
+            let desc = core::ptr::addr_of!(NET_TX_DESC) as u64;
+            let avail = core::ptr::addr_of!(NET_TX_AVAIL) as u64;
+            let used = core::ptr::addr_of!(NET_TX_USED) as u64;
+            mmio32w(base, 0x080, desc as u32);
+            mmio32w(base, 0x084, (desc >> 32) as u32);
+            mmio32w(base, 0x090, avail as u32);
+            mmio32w(base, 0x094, (avail >> 32) as u32);
+            mmio32w(base, 0x0a0, used as u32);
+            mmio32w(base, 0x0a4, (used >> 32) as u32);
+            mmio32w(base, 0x044, 1);
+
+            status |= 4; // DRIVER_OK
+            mmio32w(base, 0x070, status);
+            core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+            NET_RX_AVAIL.idx = buffers as u16;
+            core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+            mmio32w(base, 0x050, 0); // notify RX
+        }
+        Some(Self { base, queue_size, received: 0, mac })
     }
 
-    // Negotiate VIRTIO_F_VERSION_1 and VIRTIO_NET_F_MAC.
-    mmio32w(base, 0x070, 0);
-    mmio32w(base, 0x070, 1);
-    mmio32w(base, 0x070, 1 | 2);
-    mmio32w(base, 0x014, 0);
-    let features_low = mmio32(base, 0x010);
-    mmio32w(base, 0x014, 1);
-    let features_high = mmio32(base, 0x010);
-    mmio32w(base, 0x024, 1);
-    mmio32w(base, 0x020, features_high & 1); // VERSION_1
-    mmio32w(base, 0x024, 0);
-    mmio32w(base, 0x020, features_low & (1 << 5)); // MAC
-    let mut status = 1u32 | 2 | 8;
-    mmio32w(base, 0x070, status);
-    if (mmio32(base, 0x070) & 8) == 0 {
-        crate::serial_write("ginux: aarch64 virtio-net features not ok\r\n");
-        mmio32w(base, 0x070, 128);
-        return false;
-    }
-
-    let mut mac = [0u8; 6];
-    for (index, byte) in mac.iter_mut().enumerate() {
-        *byte = mmio8(base, 0x100 + index);
-    }
-    if mac == [0; 6] {
-        mac = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
-    }
-
-    let mut rx_posted = 0usize;
-    unsafe {
-        // RX queue 0: post four writable buffers.
-        mmio32w(base, 0x030, 0);
-        let queue_max = mmio32(base, 0x034);
-        if queue_max == 0 {
-            crate::serial_write("ginux: aarch64 virtio-net no rx queue\r\n");
+    /// Sends one Ethernet frame (a 12-byte virtio header is prepended) and
+    /// waits for the device to retire it.
+    fn transmit(&mut self, frame: &[u8]) -> bool {
+        if frame.len() + NET_HEADER > unsafe { NET_TX.len() } {
             return false;
         }
-        let queue_size = core::cmp::min(queue_max, 8);
-        mmio32w(base, 0x038, queue_size);
-        NET_RX_USED.idx = 0;
-        NET_RX_AVAIL.idx = 0;
-        NET_RX_AVAIL.flags = 0;
-        rx_posted = core::cmp::min(queue_size as usize, NET_RX_BUFS.len());
-        for index in 0..rx_posted {
-            for byte in NET_RX_BUFS[index].iter_mut() {
+        unsafe {
+            for byte in NET_TX.iter_mut() {
                 *byte = 0;
             }
-            NET_RX_DESC[index] = VqDesc {
-                addr: core::ptr::addr_of!(NET_RX_BUFS[index]) as u64,
-                len: NET_RX_BUFS[index].len() as u32,
-                flags: 2, // device-writable
+            NET_TX[NET_HEADER..NET_HEADER + frame.len()].copy_from_slice(frame);
+            NET_TX_DESC[0] = VqDesc {
+                addr: core::ptr::addr_of!(NET_TX) as u64,
+                len: (NET_HEADER + frame.len()) as u32,
+                flags: 0,
                 next: 0,
             };
-            NET_RX_AVAIL.ring[index] = index as u16;
+            let slot = (NET_TX_AVAIL.idx % self.queue_size) as usize;
+            NET_TX_AVAIL.ring[slot] = 0;
+            core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+            let target = NET_TX_AVAIL.idx.wrapping_add(1);
+            NET_TX_AVAIL.idx = target;
+            core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+            mmio32w(self.base, 0x050, 1); // notify TX
+            for _ in 0..10_000_000u32 {
+                if core::ptr::read_volatile(&NET_TX_USED.idx) >= target {
+                    return true;
+                }
+                core::hint::spin_loop();
+            }
         }
-        let desc = core::ptr::addr_of!(NET_RX_DESC) as u64;
-        let avail = core::ptr::addr_of!(NET_RX_AVAIL) as u64;
-        let used = core::ptr::addr_of!(NET_RX_USED) as u64;
-        mmio32w(base, 0x080, desc as u32);
-        mmio32w(base, 0x084, (desc >> 32) as u32);
-        mmio32w(base, 0x090, avail as u32);
-        mmio32w(base, 0x094, (avail >> 32) as u32);
-        mmio32w(base, 0x0a0, used as u32);
-        mmio32w(base, 0x0a4, (used >> 32) as u32);
-        mmio32w(base, 0x044, 1);
-
-        // TX queue 1.
-        mmio32w(base, 0x030, 1);
-        let queue_max = mmio32(base, 0x034);
-        if queue_max == 0 {
-            crate::serial_write("ginux: aarch64 virtio-net no tx queue\r\n");
-            return false;
-        }
-        let queue_size = core::cmp::min(queue_max, 8);
-        mmio32w(base, 0x038, queue_size);
-        NET_TX_USED.idx = 0;
-        NET_TX_AVAIL.idx = 0;
-        NET_TX_AVAIL.flags = 0;
-        let desc = core::ptr::addr_of!(NET_TX_DESC) as u64;
-        let avail = core::ptr::addr_of!(NET_TX_AVAIL) as u64;
-        let used = core::ptr::addr_of!(NET_TX_USED) as u64;
-        mmio32w(base, 0x080, desc as u32);
-        mmio32w(base, 0x084, (desc >> 32) as u32);
-        mmio32w(base, 0x090, avail as u32);
-        mmio32w(base, 0x094, (avail >> 32) as u32);
-        mmio32w(base, 0x0a0, used as u32);
-        mmio32w(base, 0x0a4, (used >> 32) as u32);
-        mmio32w(base, 0x044, 1);
-
-        // Valid ARP request for 10.0.2.2 from 10.0.2.15.
-        let frame = &mut NET_TX;
-        for byte in frame.iter_mut() {
-            *byte = 0;
-        }
-        let ethernet = HEADER;
-        frame[ethernet..ethernet + 6].copy_from_slice(&[0xff; 6]);
-        frame[ethernet + 6..ethernet + 12].copy_from_slice(&mac);
-        frame[ethernet + 12] = 0x08;
-        frame[ethernet + 13] = 0x06;
-        frame[ethernet + 14] = 0x00;
-        frame[ethernet + 15] = 0x01;
-        frame[ethernet + 16] = 0x08;
-        frame[ethernet + 17] = 0x00;
-        frame[ethernet + 18] = 6;
-        frame[ethernet + 19] = 4;
-        frame[ethernet + 20] = 0x00;
-        frame[ethernet + 21] = 0x01; // request
-        frame[ethernet + 22..ethernet + 28].copy_from_slice(&mac);
-        frame[ethernet + 28..ethernet + 32].copy_from_slice(&[10, 0, 2, 15]);
-        frame[ethernet + 38..ethernet + 42].copy_from_slice(&[10, 0, 2, 2]);
-        NET_TX_DESC[0] = VqDesc {
-            addr: core::ptr::addr_of!(NET_TX) as u64,
-            len: (HEADER + 42) as u32,
-            flags: 0,
-            next: 0,
-        };
-        NET_TX_AVAIL.ring[0] = 0;
-
-        status |= 4; // DRIVER_OK
-        mmio32w(base, 0x070, status);
-        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
-        NET_RX_AVAIL.idx = rx_posted as u16;
-        NET_TX_AVAIL.idx = 1;
-        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
-        mmio32w(base, 0x050, 0); // notify RX
-        mmio32w(base, 0x050, 1); // notify TX
+        false
     }
 
-    let mut mac_value = 0u64;
-    for byte in mac {
-        mac_value = (mac_value << 8) | byte as u64;
-    }
-    crate::serial_write("ginux: aarch64 virtio-net mac=");
-    crate::serial_write_u64(mac_value);
-    crate::serial_write(" rx buffers=");
-    crate::serial_write_u64(rx_posted as u64);
-    crate::serial_write("\r\n");
-
-    for _ in 0..10_000_000u32 {
-        if unsafe { core::ptr::read_volatile(&NET_TX_USED.idx) } >= 1 {
-            break;
+    /// Receives one Ethernet frame into `output`, or returns `None` on
+    /// timeout. Each posted RX buffer is consumed once.
+    fn receive(&mut self, timeout: u32, output: &mut [u8]) -> Option<usize> {
+        unsafe {
+            for _ in 0..timeout {
+                let used = core::ptr::read_volatile(&NET_RX_USED.idx);
+                if used > self.received {
+                    let index = (self.received as usize) % self.queue_size as usize;
+                    let id = core::ptr::read_volatile(&NET_RX_USED.ring[index].id) as usize;
+                    let length = core::ptr::read_volatile(&NET_RX_USED.ring[index].len) as usize;
+                    self.received = self.received.wrapping_add(1);
+                    if id < NET_RX_BUFS.len() && length > NET_HEADER {
+                        let frame_length =
+                            (length - NET_HEADER).min(NET_RX_BUFS[id].len() - NET_HEADER);
+                        let copied = frame_length.min(output.len());
+                        output[..copied].copy_from_slice(
+                            &NET_RX_BUFS[id][NET_HEADER..NET_HEADER + copied],
+                        );
+                        return Some(copied);
+                    }
+                    continue;
+                }
+                core::hint::spin_loop();
+            }
         }
-        core::hint::spin_loop();
+        None
     }
-    crate::serial_write("ginux: aarch64 virtio-net tx used=");
-    crate::serial_write_u64(unsafe { core::ptr::read_volatile(&NET_TX_USED.idx) } as u64);
-    crate::serial_write("\r\n");
 
-    // Wait for the ARP reply in the RX used ring.
-    let mut rx_length = 0u32;
-    let mut rx_id = 0usize;
-    for _ in 0..20_000_000u32 {
-        let used = unsafe { core::ptr::read_volatile(&NET_RX_USED.idx) };
-        if used >= 1 {
-            rx_id = unsafe { core::ptr::read_volatile(&NET_RX_USED.ring[0].id) } as usize;
-            rx_length = unsafe { core::ptr::read_volatile(&NET_RX_USED.ring[0].len) };
-            break;
+    fn reset(&mut self) {
+        mmio32w(self.base, 0x070, 0);
+    }
+}
+
+/// Internet checksum over big-endian 16-bit words.
+fn net_checksum(data: &[u8]) -> u16 {
+    let mut sum = 0u32;
+    let mut index = 0usize;
+    while index + 1 < data.len() {
+        sum += u16::from_be_bytes([data[index], data[index + 1]]) as u32;
+        index += 2;
+    }
+    if index < data.len() {
+        sum += (data[index] as u32) << 8;
+    }
+    while sum >> 16 != 0 {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    !(sum as u16)
+}
+
+fn net_write_u16(buffer: &mut [u8], offset: usize, value: u16) {
+    buffer[offset..offset + 2].copy_from_slice(&value.to_be_bytes());
+}
+
+fn net_write_u32(buffer: &mut [u8], offset: usize, value: u32) {
+    buffer[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
+}
+
+fn build_arp_request(frame: &mut [u8], mac: [u8; 6], local: [u8; 4], target: [u8; 4]) -> usize {
+    for byte in frame.iter_mut() {
+        *byte = 0;
+    }
+    frame[0..6].copy_from_slice(&[0xff; 6]);
+    frame[6..12].copy_from_slice(&mac);
+    net_write_u16(frame, 12, 0x0806);
+    net_write_u16(frame, 14, 1); // htype
+    net_write_u16(frame, 16, 0x0800); // ptype
+    frame[18] = 6;
+    frame[19] = 4;
+    net_write_u16(frame, 20, 1); // request
+    frame[22..28].copy_from_slice(&mac);
+    frame[28..32].copy_from_slice(&local);
+    frame[38..42].copy_from_slice(&target);
+    42
+}
+
+/// Builds an ICMP echo request inside an IPv4/Ethernet frame.
+fn build_icmp_echo(
+    frame: &mut [u8],
+    mac: [u8; 6],
+    destination_mac: [u8; 6],
+    local: [u8; 4],
+    destination: [u8; 4],
+    sequence: u16,
+) -> usize {
+    const PAYLOAD: &[u8] = b"ginux-ping";
+    let icmp_length = 8 + PAYLOAD.len();
+    let total_length = 20 + icmp_length;
+    for byte in frame[..14 + total_length].iter_mut() {
+        *byte = 0;
+    }
+    frame[0..6].copy_from_slice(&destination_mac);
+    frame[6..12].copy_from_slice(&mac);
+    net_write_u16(frame, 12, 0x0800);
+
+    let ip = 14;
+    frame[ip] = 0x45;
+    net_write_u16(frame, ip + 2, total_length as u16);
+    net_write_u16(frame, ip + 4, 0x0001); // identification
+    frame[ip + 8] = 64; // TTL
+    frame[ip + 9] = 1; // ICMP
+    frame[ip + 12..ip + 16].copy_from_slice(&local);
+    frame[ip + 16..ip + 20].copy_from_slice(&destination);
+    let header_checksum = net_checksum(&frame[ip..ip + 20]);
+    net_write_u16(frame, ip + 10, header_checksum);
+
+    let icmp = ip + 20;
+    frame[icmp] = 8; // echo request
+    net_write_u16(frame, icmp + 4, 0x1234); // identifier
+    net_write_u16(frame, icmp + 6, sequence);
+    frame[icmp + 8..icmp + 8 + PAYLOAD.len()].copy_from_slice(PAYLOAD);
+    let icmp_checksum = net_checksum(&frame[icmp..icmp + icmp_length]);
+    net_write_u16(frame, icmp + 2, icmp_checksum);
+    14 + total_length
+}
+
+fn parse_arp_reply(frame: &[u8], expected_sender: [u8; 4]) -> Option<[u8; 6]> {
+    if frame.len() < 42 || frame[12..14] != [0x08, 0x06] {
+        return None;
+    }
+    if frame[20..22] != [0x00, 0x02] || frame[28..32] != expected_sender {
+        return None;
+    }
+    let mut mac = [0u8; 6];
+    mac.copy_from_slice(&frame[22..28]);
+    Some(mac)
+}
+
+fn parse_icmp_reply(frame: &[u8], expected_source: [u8; 4], sequence: u16) -> bool {
+    if frame.len() < 14 + 20 + 8 || frame[12..14] != [0x08, 0x00] {
+        return false;
+    }
+    let header_length = ((frame[14] & 0xf) as usize) * 4;
+    if header_length < 20 || frame[23] != 1 {
+        return false;
+    }
+    if frame[26..30] != expected_source {
+        return false;
+    }
+    let icmp = 14 + header_length;
+    if frame.len() < icmp + 8 || frame[icmp] != 0 || frame[icmp + 1] != 0 {
+        return false;
+    }
+    let identifier = u16::from_be_bytes([frame[icmp + 4], frame[icmp + 5]]);
+    let received = u16::from_be_bytes([frame[icmp + 6], frame[icmp + 7]]);
+    identifier == 0x1234 && received == sequence
+}
+
+/// Brings up virtio-net, resolves the QEMU user-network gateway with ARP and
+/// pings it, proving an end-to-end IPv4/ICMP RX path.
+pub(crate) fn virtio_net_smoke() -> bool {
+    let Some(mut net) = VirtioNet::init() else {
+        return false;
+    };
+    let local = [10, 0, 2, 15];
+    let gateway = [10, 0, 2, 2];
+    let mut frame = [0u8; 256];
+    let mut tx = [0u8; 128];
+
+    let length = build_arp_request(&mut tx, net.mac, local, gateway);
+    let mut gateway_mac = None;
+    if net.transmit(&tx[..length]) {
+        for _ in 0..4 {
+            if let Some(received) = net.receive(2_000_000, &mut frame) {
+                if let Some(mac) = parse_arp_reply(&frame[..received], gateway) {
+                    gateway_mac = Some(mac);
+                    break;
+                }
+            }
         }
-        core::hint::spin_loop();
     }
 
-    let mut reply_ok = false;
-    let mut sender_ip = [0u8; 4];
-    if rx_id < 4 && rx_length as usize >= HEADER + 42 {
-        let frame = unsafe {
-            &NET_RX_BUFS[rx_id][HEADER..(rx_length as usize).min(NET_RX_BUFS[rx_id].len())]
-        };
-        if frame[12] == 0x08 && frame[13] == 0x06 && frame[20] == 0x00 && frame[21] == 0x02 {
-            sender_ip.copy_from_slice(&frame[28..32]);
-            reply_ok = sender_ip == [10, 0, 2, 2] && &frame[38..42] == b"\x0a\x00\x02\x0f";
+    let mut pings = 0u64;
+    if let Some(mac) = gateway_mac {
+        crate::serial_write("ginux: aarch64 virtio-net ARP OK\r\n");
+        for sequence in 0..2u16 {
+            let length = build_icmp_echo(&mut tx, net.mac, mac, local, gateway, sequence);
+            if !net.transmit(&tx[..length]) {
+                break;
+            }
+            let mut replied = false;
+            for _ in 0..4 {
+                if let Some(received) = net.receive(2_000_000, &mut frame) {
+                    if parse_icmp_reply(&frame[..received], gateway, sequence) {
+                        replied = true;
+                        break;
+                    }
+                }
+            }
+            if !replied {
+                break;
+            }
+            crate::serial_write("ginux: aarch64 virtio-net icmp seq=");
+            crate::serial_write_u64(sequence as u64);
+            crate::serial_write(" OK\r\n");
+            pings += 1;
         }
     }
-
+    net.reset();
     crate::serial_write("ginux: aarch64 virtio-net rx used=");
     crate::serial_write_u64(unsafe { core::ptr::read_volatile(&NET_RX_USED.idx) } as u64);
-    crate::serial_write(" len=");
-    crate::serial_write_u64(rx_length as u64);
+    crate::serial_write(" pings=");
+    crate::serial_write_u64(pings);
     crate::serial_write("\r\n");
-    if reply_ok {
-        crate::serial_write("ginux: aarch64 virtio-net ARP OK\n");
+    if pings >= 2 {
+        crate::serial_write("ginux: aarch64 virtio-net ICMP OK\r\n");
+        true
     } else {
-        crate::serial_write("ginux: aarch64 virtio-net ARP FAIL\n");
+        crate::serial_write("ginux: aarch64 virtio-net ICMP FAIL\r\n");
+        false
     }
-    reply_ok
 }

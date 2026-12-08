@@ -84,11 +84,12 @@ Linux-style strategy of keeping architecture-specific code under
 - **AArch64 Linux ABI/userspace incomplete**: static ELF64 test binaries run
   with a small fd table and a bring-up syscall subset, but there is no full
   process model, dynamic linking, signals, or a general filesystem/VFS.
-- **Virtio/PCIe partially validated**: virtio-mmio (rng/blk/net, including a
-  real ARP request/reply received on the RX queue) and virtio-pci modern
-  transport for block I/O work in smoke, and MSI-X vectors are delivered
-  through the ITS, but there is no PCIe device discovery beyond the first
-  virtio block function and BAR mappings are coarse 1GB device blocks.
+- **Virtio/PCIe partially validated**: virtio-mmio (rng/blk/net, including ARP
+  resolution and a real IPv4/ICMP echo exchange with the QEMU user-network
+  gateway) and virtio-pci modern transport for block I/O work in smoke, and
+  MSI-X vectors are delivered through the ITS, but there is no PCIe device
+  discovery beyond the first virtio block function and BAR mappings are coarse
+  1GB device blocks.
 - **x86-named compatibility modules** (`apic`, some PCI assumptions) still exist.
 
 ## Layout
