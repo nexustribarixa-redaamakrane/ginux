@@ -487,6 +487,41 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         }
     }
 
+    // Broader Linux ABI slice: file descriptors over the FAT disk, uname,
+    // clock_gettime and getrandom from a second compiled user binary.
+    {
+        static mut ABI_ELF: [u8; 128 * 1024] = [0; 128 * 1024];
+        let length = unsafe {
+            arch::current::pci::load_file_from_fat_disk(
+                b"ABI     ELF",
+                &mut *core::ptr::addr_of_mut!(ABI_ELF),
+            )
+        };
+        match length {
+            Some(length) => {
+                serial_write("ginux: aarch64 abi disk bytes=");
+                serial_write_u64(length as u64);
+                serial_write("\r\n");
+                let elf = unsafe {
+                    core::slice::from_raw_parts(core::ptr::addr_of!(ABI_ELF) as *const u8, length)
+                };
+                match arch::current::cpu::user_elf::load(elf, &[b"abi"], &[b"GINUX=1"]) {
+                    Some(image) => {
+                        arch::current::cpu::linux_syscall::reset_user_memory();
+                        unsafe { arch::current::paging::set_user_block(1, true); }
+                        let ret = arch::current::cpu::architecture::enter_el0_test(image.entry, image.stack);
+                        unsafe { arch::current::paging::set_user_block(1, false); }
+                        serial_write("ginux: aarch64 abi exit=");
+                        serial_write_u64(ret);
+                        serial_write("\r\n");
+                    }
+                    None => serial_write("ginux: aarch64 abi load FAIL\r\n"),
+                }
+            }
+            None => serial_write("ginux: aarch64 abi disk load FAIL\r\n"),
+        }
+    }
+
     // AArch64 timer-IRQ-driven preemptive kernel run-queue demo (BSP, 3 threads).
     scheduler::aarch64_start_preempt_demo();
     let mut ok = false;

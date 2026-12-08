@@ -7,7 +7,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
-for program in hello preempt; do
+for program in hello preempt abi; do
   rustc --target aarch64-unknown-none-softfloat \
     --edition 2021 -O -C panic=abort -C relocation-model=static -C strip=symbols \
     -C link-arg=-Ttests/aarch64/userspace/hello.ld \

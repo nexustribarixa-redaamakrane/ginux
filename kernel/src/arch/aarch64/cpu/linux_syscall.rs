@@ -13,18 +13,50 @@ static TEST_RETURN_SP: AtomicU64 = AtomicU64::new(0);
 
 static BRK_CURRENT: AtomicU64 = AtomicU64::new(0);
 static MMAP_CURRENT: AtomicU64 = AtomicU64::new(0);
+static RANDOM_STATE: AtomicU64 = AtomicU64::new(0);
 
+const SYS_OPENAT: u64 = 56;
+const SYS_CLOSE: u64 = 57;
+const SYS_READ: u64 = 63;
 const SYS_WRITE: u64 = 64;
 const SYS_EXIT: u64 = 93;
 const SYS_EXIT_GROUP: u64 = 94;
+const SYS_CLOCK_GETTIME: u64 = 113;
+const SYS_UNAME: u64 = 160;
 const SYS_GETPID: u64 = 172;
 const SYS_GETTID: u64 = 178;
-const SYS_UNAME: u64 = 160;
 const SYS_BRK: u64 = 214;
 const SYS_MMAP: u64 = 222;
+const SYS_GETRANDOM: u64 = 278;
 
+const ENOENT: u64 = (-2i64) as u64;
+const EBADF: u64 = (-9i64) as u64;
+const EFAULT: u64 = (-14i64) as u64;
 const EINVAL: u64 = (-22i64) as u64;
 const ENOMEM: u64 = (-12i64) as u64;
+const EMFILE: u64 = (-24i64) as u64;
+
+const FD_LIMIT: usize = 8;
+const FILE_SLOT_LIMIT: usize = 4;
+const FILE_SLOT_CAPACITY: usize = 8192;
+
+const FD_FREE: u8 = 0;
+const FD_CONSOLE: u8 = 1;
+const FD_FILE: u8 = 2;
+
+#[derive(Clone, Copy)]
+struct FdEntry {
+    kind: u8,
+    slot: usize,
+    offset: usize,
+}
+
+const FD_ENTRY_FREE: FdEntry = FdEntry { kind: FD_FREE, slot: 0, offset: 0 };
+
+static mut FD_TABLE: [FdEntry; FD_LIMIT] = [FD_ENTRY_FREE; FD_LIMIT];
+static mut FILE_DATA: [[u8; FILE_SLOT_CAPACITY]; FILE_SLOT_LIMIT] =
+    [[0; FILE_SLOT_CAPACITY]; FILE_SLOT_LIMIT];
+static mut FILE_LENGTH: [usize; FILE_SLOT_LIMIT] = [0; FILE_SLOT_LIMIT];
 
 const MAP_ANONYMOUS: u64 = 0x20;
 const PAGE_SIZE: u64 = 4096;
@@ -33,13 +65,215 @@ pub(crate) fn set_test_return(elr: u64, sp: u64) {
     TEST_RETURN_SP.store(sp, Ordering::Release);
     TEST_RETURN_ELR.store(elr, Ordering::Release);
 }
-pub(crate) fn clear_test_return() { TEST_RETURN_ELR.store(0, Ordering::Release); }
-pub(crate) fn test_return_sp_addr() -> *mut u64 { core::ptr::addr_of!(TEST_RETURN_SP) as *mut u64 }
+pub(crate) fn clear_test_return() {
+    TEST_RETURN_ELR.store(0, Ordering::Release);
+}
+pub(crate) fn test_return_sp_addr() -> *mut u64 {
+    core::ptr::addr_of!(TEST_RETURN_SP) as *mut u64
+}
 
-/// Resets the per-process heap/mmap state for a fresh user image.
+/// Resets the per-process heap/mmap/fd state for a fresh user image.
 pub(crate) fn reset_user_memory() {
     BRK_CURRENT.store(0, Ordering::Release);
     MMAP_CURRENT.store(0, Ordering::Release);
+    unsafe {
+        let table = &mut *core::ptr::addr_of_mut!(FD_TABLE);
+        for entry in table.iter_mut() {
+            *entry = FD_ENTRY_FREE;
+        }
+        // stdin/stdout/stderr share the console path.
+        for index in 0..3 {
+            table[index] = FdEntry { kind: FD_CONSOLE, slot: index, offset: 0 };
+        }
+    }
+}
+
+fn user_c_string(pointer: u64, output: &mut [u8]) -> Option<usize> {
+    if pointer == 0 {
+        return None;
+    }
+    let mut length = 0usize;
+    while length < output.len() {
+        let byte = unsafe { core::ptr::read_volatile((pointer as usize + length) as *const u8) };
+        if byte == 0 {
+            return Some(length);
+        }
+        output[length] = byte;
+        length += 1;
+    }
+    None
+}
+
+/// Converts a path basename to a FAT 8.3 short name.
+fn short_name(path: &[u8]) -> Option<[u8; 11]> {
+    let start = path.iter().rposition(|byte| *byte == b'/').map_or(0, |index| index + 1);
+    let name = &path[start..];
+    if name.is_empty() {
+        return None;
+    }
+    let mut short = [b' '; 11];
+    let mut source = 0usize;
+    let mut target = 0usize;
+    while source < name.len() && name[source] != b'.' {
+        if target >= 8 {
+            return None;
+        }
+        short[target] = name[source].to_ascii_uppercase();
+        target += 1;
+        source += 1;
+    }
+    if source < name.len() && name[source] == b'.' {
+        source += 1;
+        target = 8;
+        while source < name.len() {
+            if target >= 11 {
+                return None;
+            }
+            short[target] = name[source].to_ascii_uppercase();
+            target += 1;
+            source += 1;
+        }
+    }
+    Some(short)
+}
+
+fn syscall_openat(path_pointer: u64) -> u64 {
+    let mut path = [0u8; 64];
+    let Some(path_length) = user_c_string(path_pointer, &mut path) else {
+        return EFAULT;
+    };
+    let Some(name) = short_name(&path[..path_length]) else {
+        return ENOENT;
+    };
+    unsafe {
+        let table = &mut *core::ptr::addr_of_mut!(FD_TABLE);
+        let Some(fd) = table.iter().position(|entry| entry.kind == FD_FREE) else {
+            return EMFILE;
+        };
+        let Some(slot) = (0..FILE_SLOT_LIMIT).find(|slot| {
+            !table.iter().any(|entry| entry.kind == FD_FILE && entry.slot == *slot)
+        }) else {
+            return EMFILE;
+        };
+        let buffer = core::slice::from_raw_parts_mut(
+            core::ptr::addr_of_mut!(FILE_DATA[slot]) as *mut u8,
+            FILE_SLOT_CAPACITY,
+        );
+        let Some(length) = crate::arch::current::pci::load_file_from_fat_disk(&name, buffer) else {
+            return ENOENT;
+        };
+        let lengths = &mut *core::ptr::addr_of_mut!(FILE_LENGTH);
+        lengths[slot] = length;
+        table[fd] = FdEntry { kind: FD_FILE, slot, offset: 0 };
+        fd as u64
+    }
+}
+
+fn syscall_read(fd: u64, buffer: u64, count: u64) -> u64 {
+    if buffer == 0 {
+        return EFAULT;
+    }
+    unsafe {
+        let table = &mut *core::ptr::addr_of_mut!(FD_TABLE);
+        let Some(entry) = table.get_mut(fd as usize) else {
+            return EBADF;
+        };
+        match entry.kind {
+            FD_CONSOLE => 0, // no console input in bring-up
+            FD_FILE => {
+                let lengths = &*core::ptr::addr_of!(FILE_LENGTH);
+                let available = lengths[entry.slot].saturating_sub(entry.offset);
+                let copied = core::cmp::min(available, count as usize);
+                if copied != 0 {
+                    let source = (core::ptr::addr_of!(FILE_DATA[entry.slot]) as *const u8)
+                        .add(entry.offset);
+                    core::ptr::copy_nonoverlapping(source, buffer as *mut u8, copied);
+                    entry.offset += copied;
+                }
+                copied as u64
+            }
+            _ => EBADF,
+        }
+    }
+}
+
+fn syscall_close(fd: u64) -> u64 {
+    unsafe {
+        let table = &mut *core::ptr::addr_of_mut!(FD_TABLE);
+        let Some(entry) = table.get_mut(fd as usize) else {
+            return EBADF;
+        };
+        if entry.kind == FD_FREE {
+            return EBADF;
+        }
+        if fd > 2 {
+            *entry = FD_ENTRY_FREE;
+        }
+        0
+    }
+}
+
+fn syscall_uname(pointer: u64) -> u64 {
+    if pointer == 0 {
+        return EFAULT;
+    }
+    let fields: [&[u8]; 6] = [b"Ginux", b"ginux", b"0.1.0-aarch64", b"bring-up", b"aarch64", b"(none)"];
+    unsafe {
+        let output = pointer as *mut u8;
+        for (index, field) in fields.iter().enumerate() {
+            let base = output.add(index * 65);
+            core::ptr::write_bytes(base, 0, 65);
+            core::ptr::copy_nonoverlapping(field.as_ptr(), base, field.len().min(64));
+        }
+    }
+    0
+}
+
+fn syscall_clock_gettime(_clock_id: u64, pointer: u64) -> u64 {
+    if pointer == 0 {
+        return EFAULT;
+    }
+    let frequency = crate::arch::current::timer::monotonic_frequency().unwrap_or(62_500_000);
+    let counter = crate::arch::current::timer::timestamp_counter();
+    let seconds = counter / frequency;
+    let nanoseconds = (counter % frequency) * 1_000_000_000 / frequency;
+    unsafe {
+        core::ptr::write_volatile(pointer as *mut u64, seconds);
+        core::ptr::write_volatile((pointer as *mut u64).add(1), nanoseconds);
+    }
+    0
+}
+
+fn next_random() -> u64 {
+    let mut state = RANDOM_STATE.load(Ordering::Relaxed);
+    if state == 0 {
+        state = crate::arch::current::timer::timestamp_counter() | 1;
+    }
+    state ^= state >> 12;
+    state ^= state << 25;
+    state ^= state >> 27;
+    RANDOM_STATE.store(state, Ordering::Relaxed);
+    state.wrapping_mul(0x2545_f491_4f6c_dd1d)
+}
+
+fn syscall_getrandom(buffer: u64, length: u64) -> u64 {
+    if buffer == 0 && length != 0 {
+        return EFAULT;
+    }
+    let mut written = 0usize;
+    while written < length as usize {
+        let value = next_random().to_le_bytes();
+        let chunk = core::cmp::min(8, length as usize - written);
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                value.as_ptr(),
+                (buffer as usize + written) as *mut u8,
+                chunk,
+            );
+        }
+        written += chunk;
+    }
+    length
 }
 
 fn syscall_brk(request: u64) -> u64 {
@@ -65,13 +299,22 @@ fn syscall_mmap(address: u64, length: u64, _prot: u64, flags: u64, fd: u64, _off
     if fd != u64::MAX && fd != 0 {
         return EINVAL;
     }
-    let Some(length) = length.checked_add(PAGE_SIZE - 1).map(|value| value & !(PAGE_SIZE - 1)) else {
+    let Some(length) = length
+        .checked_add(PAGE_SIZE - 1)
+        .map(|value| value & !(PAGE_SIZE - 1))
+    else {
         return ENOMEM;
     };
     loop {
         let current = MMAP_CURRENT.load(Ordering::Acquire);
-        let base = if current == 0 { USER_MMAP_BASE } else { current };
-        let Some(end) = base.checked_add(length) else { return ENOMEM; };
+        let base = if current == 0 {
+            USER_MMAP_BASE
+        } else {
+            current
+        };
+        let Some(end) = base.checked_add(length) else {
+            return ENOMEM;
+        };
         if end > USER_MMAP_LIMIT {
             return ENOMEM;
         }
@@ -79,7 +322,9 @@ fn syscall_mmap(address: u64, length: u64, _prot: u64, flags: u64, fd: u64, _off
             .compare_exchange(current, end, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
         {
-            unsafe { core::ptr::write_bytes(base as *mut u8, 0, length as usize); }
+            unsafe {
+                core::ptr::write_bytes(base as *mut u8, 0, length as usize);
+            }
             return base;
         }
     }
@@ -120,16 +365,23 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
                 return;
             }
             crate::serial_write("ginux: aarch64 userspace exited\r\n");
-            loop { core::hint::spin_loop(); }
+            loop {
+                core::hint::spin_loop();
+            }
         }
         crate::scheduler::A64S_THREAD_EXIT => {
             crate::scheduler::aarch64_thread_exit(frame);
             return;
         }
+        SYS_OPENAT => syscall_openat(a1),
+        SYS_READ => syscall_read(a0, a1, a2),
+        SYS_CLOSE => syscall_close(a0),
         SYS_GETPID | SYS_GETTID => 1,
         SYS_BRK => syscall_brk(a0),
         SYS_MMAP => syscall_mmap(a0, a1, a2, a3, a4, a5),
-        SYS_UNAME => (-38i64) as u64,
+        SYS_UNAME => syscall_uname(a0),
+        SYS_CLOCK_GETTIME => syscall_clock_gettime(a0, a1),
+        SYS_GETRANDOM => syscall_getrandom(a0, a1),
         _ => (-38i64) as u64,
     };
     frame.regs[0] = ret;

@@ -67,6 +67,11 @@ check_log() {
   grep -q "a64-user: mmap OK at=0x73000000" "$log"
   grep -q "a64-user: exit 0" "$log"
   grep -q "ginux: aarch64 elf64 exit=0" "$log"
+  grep -q "a64-abi: file HELLO FROM FAT" "$log"
+  grep -q "a64-abi: uname Ginux" "$log"
+  grep -q "a64-abi: clock OK" "$log"
+  grep -q "a64-abi: random OK" "$log"
+  grep -q "ginux: aarch64 abi exit=0" "$log"
   grep -q "ginux: aarch64 preempt switch OK" "$log"
   grep -q "a64-preempt: thread 0 done .*saw_other=1" "$log"
   grep -q "a64-preempt: thread 1 done .*saw_other=1" "$log"
@@ -86,6 +91,8 @@ mkdir -p "$ELF_DIR"
 # TEST.ELF lives on the ESP read over PCI; PREEMPT.ELF on the mmio disk.
 cp "$ROOT/tests/aarch64/userspace/hello.elf" "$ESP_DIR/TEST.ELF"
 cp "$ROOT/tests/aarch64/userspace/preempt.elf" "$ELF_DIR/PREEMPT.ELF"
+cp "$ROOT/tests/aarch64/userspace/abi.elf" "$ELF_DIR/ABI.ELF"
+printf 'HELLO FROM FAT\r\n' > "$ELF_DIR/HELLO.TXT"
 
 run_case() {
   local gicver="$1"

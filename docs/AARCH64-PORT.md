@@ -53,13 +53,16 @@ Linux-style strategy of keeping architecture-specific code under
   per-CPU GIC/timer init, and SMP online=2 validated in QEMU smoke. The AP
   publishes the online count before its ready flag so the BSP count is exact.
 - **Syscall/userspace**: AArch64 SVC handler for `write`, `exit`/`exit_group`,
-  `getpid`/`gettid`, `brk`, anonymous `mmap` and `uname`; a minimal in-kernel
+  `getpid`/`gettid`, `brk`, anonymous `mmap`, `openat`/`read`/`close` backed by
+  the FAT disk, `uname`, `clock_gettime` and `getrandom`; a minimal in-kernel
   EL0 SVC smoke test (`AArch64 SVC OK`, exit=0); and a bounded ELF64 loader
   (`cpu/user_elf.rs`) that validates a static AArch64 executable, copies
   `PT_LOAD` segments into a dedicated user window, and builds the Linux startup
   stack (`argc`/`argv`/`envp`/`auxv`). The checked-in test binary
   `tests/aarch64/userspace/hello.elf` (source and linker script alongside it)
-  exercises argv/envp, `brk`, `mmap`, `write` and `exit` under QEMU. The kernel
+  exercises argv/envp, `brk`, `mmap`, `write` and `exit` under QEMU, and
+  `tests/aarch64/userspace/abi.elf` opens and reads a file from the FAT disk,
+  then calls `uname`, `clock_gettime` and `getrandom`. The kernel
   reads that binary at runtime from a FAT12/16/32 volume (MBR partitions
   included) - it is not embedded in the kernel image. Both transports are
   exercised: `TEST.ELF` comes from the real ESP over virtio-pci (modern
@@ -78,9 +81,9 @@ Linux-style strategy of keeping architecture-specific code under
 - **MMU hardening incomplete**: the kernel image has a proven 4KB W^X split,
   but non-image mappings remain coarse, the direct map is RW+NX, and there are
   no stack guard pages.
-- **AArch64 Linux ABI/userspace incomplete**: a static ELF64 test binary runs,
-  but there is no full process model, dynamic linking, file-descriptor table,
-  or broader syscall surface.
+- **AArch64 Linux ABI/userspace incomplete**: static ELF64 test binaries run
+  with a small fd table and a bring-up syscall subset, but there is no full
+  process model, dynamic linking, signals, or a general filesystem/VFS.
 - **Virtio/PCIe partially validated**: virtio-mmio (rng/blk/net) and virtio-pci
   modern transport for block I/O work in smoke, and one MSI-X vector is
   delivered through the ITS, but there is no PCIe device discovery beyond the
