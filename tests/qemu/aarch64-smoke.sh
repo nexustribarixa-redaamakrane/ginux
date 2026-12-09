@@ -55,6 +55,7 @@ check_log() {
   grep -q "ginux: aarch64 virtio-net ARP OK" "$log"
   grep -q "ginux: aarch64 virtio-net ICMP OK" "$log"
   grep -q "ginux: aarch64 virtio-net DHCP OK" "$log"
+  grep -q "ginux: aarch64 virtio-net TCP OK" "$log"
   grep -q "ginux: aarch64 SMP online=2" "$log"
   grep -q "AArch64 SVC OK" "$log"
   grep -q "ginux: aarch64 userspace SVC test exit=0" "$log"
@@ -100,6 +101,10 @@ run_case() {
   local gicver="$1"
   local log="$BUILD_DIR/smoke-gicv${gicver}.log"
   : > "$log"
+  # TCP echo server on the host loopback; QEMU maps the guest gateway
+  # (10.0.2.2) to host loopback for outbound connections.
+  python "$ROOT/tests/aarch64/tcp-echo-server.py" 12345 >/dev/null 2>&1 &
+  local tcp_server=$!
   run_qemu \
     -machine virt,gic-version="$gicver" \
     -cpu cortex-a57 \
@@ -119,6 +124,8 @@ run_case() {
     -device virtio-rng-device \
     -netdev user,id=net0 -device virtio-net-device,netdev=net0 \
     >/dev/null 2>&1 || true
+  kill -9 "$tcp_server" 2>/dev/null || true
+  wait "$tcp_server" 2>/dev/null || true
   check_log "$log" "$gicver"
   echo "aarch64 smoke gicv${gicver}: PASS"
 }

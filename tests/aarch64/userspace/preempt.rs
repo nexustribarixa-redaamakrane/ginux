@@ -53,23 +53,44 @@ fn write_str(s: &[u8]) {
     }
 }
 
-fn write_dec(mut value: u64) {
-    let mut digits = [0u8; 20];
-    let mut count = 0;
-    if value == 0 {
-        write_str(b"0");
-        return;
+/// Builds one line in a buffer so a single write syscall keeps it atomic
+/// even while the other thread is printing.
+struct Line {
+    buffer: [u8; 96],
+    length: usize,
+}
+
+impl Line {
+    fn new() -> Self {
+        Self { buffer: [0; 96], length: 0 }
     }
-    while value != 0 {
-        digits[count] = b'0' + (value % 10) as u8;
-        value /= 10;
-        count += 1;
+
+    fn text(&mut self, text: &[u8]) {
+        let count = text.len().min(self.buffer.len() - self.length);
+        self.buffer[self.length..self.length + count].copy_from_slice(&text[..count]);
+        self.length += count;
     }
-    let mut out = [0u8; 20];
-    for index in 0..count {
-        out[index] = digits[count - 1 - index];
+
+    fn number(&mut self, mut value: u64) {
+        let mut digits = [0u8; 20];
+        let mut count = 0;
+        if value == 0 {
+            digits[0] = b'0';
+            count = 1;
+        }
+        while value != 0 {
+            digits[count] = b'0' + (value % 10) as u8;
+            value /= 10;
+            count += 1;
+        }
+        for index in (0..count).rev() {
+            self.text(&digits[index..index + 1]);
+        }
     }
-    write_str(&out[..count]);
+
+    fn write(&self) {
+        write_str(&self.buffer[..self.length]);
+    }
 }
 
 fn exit(code: u64) -> ! {
@@ -119,13 +140,15 @@ extern "C" fn ginux_user_main(sp: u64) -> ! {
 
     let observed = unsafe { core::ptr::read_volatile(saw.add(id)) };
     let own = unsafe { core::ptr::read_volatile(counters.add(id)) };
-    write_str(b"a64-preempt: thread ");
-    write_dec(id as u64);
-    write_str(b" done counter=");
-    write_dec(own);
-    write_str(b" saw_other=");
-    write_dec(observed);
-    write_str(b"\r\n");
+    let mut line = Line::new();
+    line.text(b"a64-preempt: thread ");
+    line.number(id as u64);
+    line.text(b" done counter=");
+    line.number(own);
+    line.text(b" saw_other=");
+    line.number(observed);
+    line.text(b"\r\n");
+    line.write();
     exit(if observed != 0 { 0 } else { 1 })
 }
 

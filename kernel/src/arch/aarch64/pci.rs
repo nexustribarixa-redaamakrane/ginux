@@ -1884,6 +1884,227 @@ fn serial_print_ip(ip: [u8; 4]) {
     crate::serial_write(".");
     crate::serial_write_u64(ip[3] as u64);
 }
+const TCP_FIN: u8 = 0x01;
+const TCP_SYN: u8 = 0x02;
+const TCP_RST: u8 = 0x04;
+const TCP_PSH: u8 = 0x08;
+const TCP_ACK: u8 = 0x10;
+
+fn checksum_accumulate(mut sum: u32, data: &[u8]) -> u32 {
+    let mut index = 0usize;
+    while index + 1 < data.len() {
+        sum += u16::from_be_bytes([data[index], data[index + 1]]) as u32;
+        index += 2;
+    }
+    if index < data.len() {
+        sum += (data[index] as u32) << 8;
+    }
+    sum
+}
+
+fn checksum_finish(mut sum: u32) -> u16 {
+    while sum >> 16 != 0 {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    !(sum as u16)
+}
+
+fn tcp_checksum(source: [u8; 4], destination: [u8; 4], segment: &[u8]) -> u16 {
+    let mut pseudo = [0u8; 12];
+    pseudo[..4].copy_from_slice(&source);
+    pseudo[4..8].copy_from_slice(&destination);
+    pseudo[9] = 6; // TCP
+    pseudo[10..12].copy_from_slice(&(segment.len() as u16).to_be_bytes());
+    let sum = checksum_accumulate(checksum_accumulate(0, &pseudo), segment);
+    checksum_finish(sum)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_tcp(
+    frame: &mut [u8],
+    mac: [u8; 6],
+    destination_mac: [u8; 6],
+    source: [u8; 4],
+    destination: [u8; 4],
+    source_port: u16,
+    destination_port: u16,
+    sequence: u32,
+    acknowledgement: u32,
+    flags: u8,
+    payload: &[u8],
+) -> Option<usize> {
+    let tcp_length = 20 + payload.len();
+    let total_length = 20 + tcp_length;
+    if frame.len() < 14 + total_length {
+        return None;
+    }
+    for byte in frame[..14 + total_length].iter_mut() {
+        *byte = 0;
+    }
+    frame[0..6].copy_from_slice(&destination_mac);
+    frame[6..12].copy_from_slice(&mac);
+    net_write_u16(frame, 12, 0x0800);
+    let ip = 14;
+    frame[ip] = 0x45;
+    net_write_u16(frame, ip + 2, total_length as u16);
+    net_write_u16(frame, ip + 4, 0x0003);
+    frame[ip + 8] = 64;
+    frame[ip + 9] = 6; // TCP
+    frame[ip + 12..ip + 16].copy_from_slice(&source);
+    frame[ip + 16..ip + 20].copy_from_slice(&destination);
+    let header_checksum = net_checksum(&frame[ip..ip + 20]);
+    net_write_u16(frame, ip + 10, header_checksum);
+
+    let tcp = ip + 20;
+    net_write_u16(frame, tcp, source_port);
+    net_write_u16(frame, tcp + 2, destination_port);
+    net_write_u32(frame, tcp + 4, sequence);
+    net_write_u32(frame, tcp + 8, acknowledgement);
+    net_write_u16(frame, tcp + 12, (5u16 << 12) | flags as u16);
+    net_write_u16(frame, tcp + 14, 4096); // window
+    frame[tcp + 20..tcp + 20 + payload.len()].copy_from_slice(payload);
+    let checksum = tcp_checksum(source, destination, &frame[tcp..tcp + tcp_length]);
+    net_write_u16(frame, tcp + 16, checksum);
+    Some(14 + total_length)
+}
+
+#[derive(Clone, Copy)]
+struct TcpSegment {
+    sequence: u32,
+    acknowledgement: u32,
+    flags: u8,
+    payload_offset: usize,
+    payload_length: usize,
+}
+
+fn parse_tcp(frame: &[u8], local_port: u16) -> Option<TcpSegment> {
+    if frame.len() < 14 + 20 + 20 || frame[12..14] != [0x08, 0x00] {
+        return None;
+    }
+    let header_length = ((frame[14] & 0xf) as usize) * 4;
+    if header_length < 20 || frame[23] != 6 {
+        return None;
+    }
+    let total_length = u16::from_be_bytes([frame[16], frame[17]]) as usize;
+    if total_length < header_length + 20 || frame.len() < 14 + total_length {
+        return None;
+    }
+    let tcp = 14 + header_length;
+    if u16::from_be_bytes([frame[tcp + 2], frame[tcp + 3]]) != local_port {
+        return None;
+    }
+    let data_offset = ((frame[tcp + 12] >> 4) as usize) * 4;
+    if data_offset < 20 || header_length + data_offset > total_length {
+        return None;
+    }
+    Some(TcpSegment {
+        sequence: u32::from_be_bytes([frame[tcp + 4], frame[tcp + 5], frame[tcp + 6], frame[tcp + 7]]),
+        acknowledgement: u32::from_be_bytes([frame[tcp + 8], frame[tcp + 9], frame[tcp + 10], frame[tcp + 11]]),
+        flags: frame[tcp + 13],
+        payload_offset: tcp + data_offset,
+        payload_length: total_length - header_length - data_offset,
+    })
+}
+
+/// Connects to `remote:remote_port`, sends a payload, and verifies the echo.
+fn tcp_echo_test(
+    net: &mut VirtioNet,
+    mac: [u8; 6],
+    gateway_mac: [u8; 6],
+    local: [u8; 4],
+    remote: [u8; 4],
+    remote_port: u16,
+    frame: &mut [u8],
+    tx: &mut [u8],
+) -> bool {
+    let local_port = 40_000u16;
+    let initial_sequence = 0x1000_0000u32;
+    let payload = b"ginux-tcp";
+
+    let Some(length) = build_tcp(
+        tx, mac, gateway_mac, local, remote, local_port, remote_port,
+        initial_sequence, 0, TCP_SYN, &[],
+    ) else {
+        return false;
+    };
+    if !net.transmit(&tx[..length]) {
+        return false;
+    }
+
+    let mut server_sequence = 0u32;
+    let mut established = false;
+    for _ in 0..8 {
+        if let Some(received) = net.receive(2_000_000, frame) {
+            if let Some(segment) = parse_tcp(&frame[..received], local_port) {
+                if segment.flags & (TCP_SYN | TCP_ACK) == TCP_SYN | TCP_ACK
+                    && segment.acknowledgement == initial_sequence.wrapping_add(1)
+                {
+                    server_sequence = segment.sequence;
+                    established = true;
+                    break;
+                }
+            }
+        }
+    }
+    if !established {
+        return false;
+    }
+    let mut acknowledgement = server_sequence.wrapping_add(1);
+    let client_sequence = initial_sequence.wrapping_add(1);
+
+    let Some(length) = build_tcp(
+        tx, mac, gateway_mac, local, remote, local_port, remote_port,
+        client_sequence, acknowledgement, TCP_ACK, &[],
+    ) else {
+        return false;
+    };
+    let _ = net.transmit(&tx[..length]);
+
+    let Some(length) = build_tcp(
+        tx, mac, gateway_mac, local, remote, local_port, remote_port,
+        client_sequence, acknowledgement, TCP_PSH | TCP_ACK, payload,
+    ) else {
+        return false;
+    };
+    if !net.transmit(&tx[..length]) {
+        return false;
+    }
+
+    let mut echoed = false;
+    for _ in 0..8 {
+        if let Some(received) = net.receive(2_000_000, frame) {
+            if let Some(segment) = parse_tcp(&frame[..received], local_port) {
+                if segment.payload_length > 0 {
+                    let start = segment.payload_offset;
+                    let end = start + segment.payload_length;
+                    acknowledgement = segment.sequence.wrapping_add(segment.payload_length as u32);
+                    echoed = &frame[start..end] == payload;
+                    let next_sequence = client_sequence.wrapping_add(payload.len() as u32);
+                    if let Some(length) = build_tcp(
+                        tx, mac, gateway_mac, local, remote, local_port, remote_port,
+                        next_sequence, acknowledgement, TCP_ACK, &[],
+                    ) {
+                        let _ = net.transmit(&tx[..length]);
+                    }
+                    break;
+                }
+                if segment.flags & TCP_FIN != 0 {
+                    acknowledgement = segment.sequence.wrapping_add(1);
+                }
+            }
+        }
+    }
+
+    // Close politely; the result only depends on the echoed payload.
+    let next_sequence = client_sequence.wrapping_add(payload.len() as u32);
+    if let Some(length) = build_tcp(
+        tx, mac, gateway_mac, local, remote, local_port, remote_port,
+        next_sequence, acknowledgement, TCP_FIN | TCP_ACK, &[],
+    ) {
+        let _ = net.transmit(&tx[..length]);
+    }
+    echoed
+}
 /// Brings up virtio-net, resolves the QEMU user-network gateway with ARP and
 /// pings it, proving an end-to-end IPv4/ICMP RX path.
 pub(crate) fn virtio_net_smoke() -> bool {
@@ -1942,6 +2163,22 @@ pub(crate) fn virtio_net_smoke() -> bool {
             dhcp_ok = true;
         }
     }
+    let mut tcp_ok = false;
+    if dhcp_ok {
+        if let Some(mac) = gateway_mac {
+            let device_mac = net.mac;
+            tcp_ok = tcp_echo_test(
+                &mut net,
+                device_mac,
+                mac,
+                lease.address,
+                gateway,
+                12_345,
+                &mut frame,
+                &mut tx,
+            );
+        }
+    }
     net.reset();
     crate::serial_write("ginux: aarch64 virtio-net rx used=");
     crate::serial_write_u64(unsafe { core::ptr::read_volatile(&NET_RX_USED.idx) } as u64);
@@ -1965,5 +2202,10 @@ pub(crate) fn virtio_net_smoke() -> bool {
     } else {
         crate::serial_write("ginux: aarch64 virtio-net DHCP FAIL\r\n");
     }
-    pings >= 2 && dhcp_ok
+    if tcp_ok {
+        crate::serial_write("ginux: aarch64 virtio-net TCP OK\r\n");
+    } else {
+        crate::serial_write("ginux: aarch64 virtio-net TCP FAIL\r\n");
+    }
+    pings >= 2 && dhcp_ok && tcp_ok
 }

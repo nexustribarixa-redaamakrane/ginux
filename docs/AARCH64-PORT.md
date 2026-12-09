@@ -86,10 +86,11 @@ Linux-style strategy of keeping architecture-specific code under
   process model, dynamic linking, signals, or a general filesystem/VFS.
 - **Virtio/PCIe partially validated**: virtio-mmio (rng/blk/net, including ARP
   resolution, a real IPv4/ICMP echo exchange with the QEMU user-network
-  gateway, and a UDP DHCP discover/offer/request/ack lease) and virtio-pci
-  modern transport for block I/O work in smoke, and MSI-X vectors are
-  delivered through the ITS, but there is no PCIe device discovery beyond the
-  first virtio block function and BAR mappings are coarse 1GB device blocks.
+  gateway, a UDP DHCP discover/offer/request/ack lease, and a TCP
+  connect/send/echo exchange with a host echo server) and virtio-pci modern
+  transport for block I/O work in smoke, and MSI-X vectors are delivered
+  through the ITS, but there is no PCIe device discovery beyond the first
+  virtio block function and BAR mappings are coarse 1GB device blocks.
 - **x86-named compatibility modules** (`apic`, some PCI assumptions) still exist.
 
 ## Layout
