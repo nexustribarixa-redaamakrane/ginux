@@ -30,6 +30,14 @@ port has not built (Gate 67 inventory table).
 - Gate 67 implements and proves the native EL0 ABI gate that the spawn path
   will use (`svc #0x80`, boot record in x19, capability-checked console,
   discovery/descriptor/exit).
+- Deferred spawn slots are implemented on AArch64 (`cpu.rs`):
+  `stage_tool_spawn_request` (trap side), `take_tool_spawn_request` (managed
+  loop side), `complete_tool_spawn` and `tool_spawn_result` (query side),
+  with the same single-pending-request protocol as x86_64.
+- `spawn_slots_self_check` exercises the real state machine at boot:
+  stage -> take once -> second take empty -> complete(completed) -> query;
+  then a failed round trip; then an oversized path rejected with no request
+  left pending. QEMU smoke asserts `ginux: aarch64 spawn slots OK`.
 - This gate records the dependency chain so the remaining work is explicit.
 
 ## Unblock criteria

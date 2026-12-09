@@ -132,17 +132,113 @@ pub(crate) fn complete_container_pull(success: bool) {}
 
 pub(crate) fn complete_network_dhcp(success: bool) {}
 
+// Deferred native-tool spawn slots. The trap stages a request and suspends
+// its caller; the managed loop takes it, runs the tool, and completes it.
+static SPAWN_TOOL_REQUESTED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+static SPAWN_TOOL_PATH: [core::sync::atomic::AtomicU8; 255] =
+    [const { core::sync::atomic::AtomicU8::new(0) }; 255];
+static SPAWN_TOOL_PATH_SIZE: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(0);
+static SPAWN_TOOL_TEXT: [core::sync::atomic::AtomicU8;
+    ginux_native_abi::NATIVE_TOOL_MAX_TEXT_SIZE] =
+    [const { core::sync::atomic::AtomicU8::new(0) };
+        ginux_native_abi::NATIVE_TOOL_MAX_TEXT_SIZE];
+static SPAWN_TOOL_TEXT_SIZE: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(0);
+static SPAWN_TOOL_RESULT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// Stages a spawn request (trap side). Fails if one is already pending or the
+/// path/text exceed the slot bounds.
+pub(crate) fn stage_tool_spawn_request(path: &[u8], text: &[u8]) -> bool {
+    use core::sync::atomic::Ordering;
+    if path.is_empty() || path.len() > SPAWN_TOOL_PATH.len() || text.len() > SPAWN_TOOL_TEXT.len() {
+        return false;
+    }
+    if SPAWN_TOOL_REQUESTED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return false;
+    }
+    for (cell, byte) in SPAWN_TOOL_PATH.iter().zip(path.iter()) {
+        cell.store(*byte, Ordering::Release);
+    }
+    for (cell, byte) in SPAWN_TOOL_TEXT.iter().zip(text.iter()) {
+        cell.store(*byte, Ordering::Release);
+    }
+    SPAWN_TOOL_PATH_SIZE.store(path.len() as u64, Ordering::Release);
+    SPAWN_TOOL_TEXT_SIZE.store(text.len() as u64, Ordering::Release);
+    SPAWN_TOOL_RESULT.store(0, Ordering::Release);
+    true
+}
+
 pub(crate) fn take_tool_spawn_request() -> Option<(
     [u8; 255],
     usize,
     [u8; ginux_native_abi::NATIVE_TOOL_MAX_TEXT_SIZE],
     usize,
 )> {
-    None
+    use core::sync::atomic::Ordering;
+    if !SPAWN_TOOL_REQUESTED.swap(false, Ordering::AcqRel) {
+        return None;
+    }
+    let path_size = SPAWN_TOOL_PATH_SIZE.load(Ordering::Acquire) as usize;
+    let text_size = SPAWN_TOOL_TEXT_SIZE.load(Ordering::Acquire) as usize;
+    let mut path = [0u8; 255];
+    let mut text = [0u8; ginux_native_abi::NATIVE_TOOL_MAX_TEXT_SIZE];
+    for (slot, cell) in path.iter_mut().zip(SPAWN_TOOL_PATH.iter()) {
+        *slot = cell.load(Ordering::Acquire);
+    }
+    for (slot, cell) in text.iter_mut().zip(SPAWN_TOOL_TEXT.iter()) {
+        *slot = cell.load(Ordering::Acquire);
+    }
+    (path_size <= path.len() && text_size <= text.len()).then_some((path, path_size, text, text_size))
 }
 
 pub(crate) fn complete_tool_spawn(success: bool) {
-    let _ = success;
+    SPAWN_TOOL_RESULT.store(
+        if success {
+            ginux_native_abi::NATIVE_SPAWN_TOOL_RESULT_COMPLETED as u8
+        } else {
+            ginux_native_abi::NATIVE_SPAWN_TOOL_RESULT_FAILED as u8
+        },
+        core::sync::atomic::Ordering::Release,
+    );
+}
+
+pub(crate) fn tool_spawn_result() -> u8 {
+    SPAWN_TOOL_RESULT.load(core::sync::atomic::Ordering::Acquire)
+}
+
+/// Exercises the deferred spawn protocol state machine (stage, take once,
+/// complete, query).
+pub(crate) fn spawn_slots_self_check() -> bool {
+    if !stage_tool_spawn_request(b"native/base-echo", b"hello") {
+        return false;
+    }
+    if take_tool_spawn_request().is_none() || take_tool_spawn_request().is_some() {
+        return false;
+    }
+    complete_tool_spawn(true);
+    if tool_spawn_result() != ginux_native_abi::NATIVE_SPAWN_TOOL_RESULT_COMPLETED as u8 {
+        return false;
+    }
+    if !stage_tool_spawn_request(b"native/base-cat", b"etc/os-release") {
+        return false;
+    }
+    if take_tool_spawn_request().is_none() {
+        return false;
+    }
+    complete_tool_spawn(false);
+    if tool_spawn_result() != ginux_native_abi::NATIVE_SPAWN_TOOL_RESULT_FAILED as u8 {
+        return false;
+    }
+    // Oversized path is rejected, and no request is left pending.
+    if stage_tool_spawn_request(&[b'x'; 256], b"") || take_tool_spawn_request().is_some() {
+        return false;
+    }
+    true
 }
 
 pub(crate) fn complete_network_ping(success: bool) {}

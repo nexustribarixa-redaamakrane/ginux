@@ -522,6 +522,12 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         }
     }
 
+    if arch::current::cpu::spawn_slots_self_check() {
+        serial_write("ginux: aarch64 spawn slots OK\r\n");
+    } else {
+        serial_write("ginux: aarch64 spawn slots FAIL\r\n");
+    }
+
     // Native host ABI over `svc #0x80`: a native tool runs at EL0 with a
     // NativeToolBootV0 record in x19 and a capability-checked console.
     {

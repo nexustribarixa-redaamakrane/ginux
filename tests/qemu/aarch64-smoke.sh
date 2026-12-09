@@ -77,6 +77,7 @@ check_log() {
   grep -q "ginux: aarch64 abi exit=0" "$log"
   grep -q "native-echo: native hello" "$log"
   grep -q "ginux: aarch64 native exit=0" "$log"
+  grep -q "ginux: aarch64 spawn slots OK" "$log"
   grep -q "ginux: aarch64 preempt switch OK" "$log"
   grep -q "a64-preempt: thread 0 done .*saw_other=1" "$log"
   grep -q "a64-preempt: thread 1 done .*saw_other=1" "$log"
