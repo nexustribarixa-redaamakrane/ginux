@@ -54,6 +54,7 @@ check_log() {
   grep -q "ginux: aarch64 virtio-blk status=0" "$log"
   grep -q "ginux: aarch64 virtio-net ARP OK" "$log"
   grep -q "ginux: aarch64 virtio-net ICMP OK" "$log"
+  grep -q "ginux: aarch64 virtio-net DHCP OK" "$log"
   grep -q "ginux: aarch64 SMP online=2" "$log"
   grep -q "AArch64 SVC OK" "$log"
   grep -q "ginux: aarch64 userspace SVC test exit=0" "$log"

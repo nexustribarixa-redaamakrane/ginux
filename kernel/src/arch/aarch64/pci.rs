@@ -1335,7 +1335,7 @@ static mut NET_TX_USED: VqUsed = VqUsed {
     ring: [VqUsedElem { id: 0, len: 0 }; 8],
     avail_event: 0,
 };
-static mut NET_TX: [u8; 64] = [0; 64];
+static mut NET_TX: [u8; 1024] = [0; 1024];
 
 fn mmio8(base: usize, offset: usize) -> u8 {
     unsafe { core::ptr::read_volatile((base + offset) as *const u8) }
@@ -1523,6 +1523,13 @@ impl VirtioNet {
                         output[..copied].copy_from_slice(
                             &NET_RX_BUFS[id][NET_HEADER..NET_HEADER + copied],
                         );
+                        // Re-post the buffer so RX keeps flowing.
+                        let slot = (NET_RX_AVAIL.idx % self.queue_size) as usize;
+                        NET_RX_AVAIL.ring[slot] = id as u16;
+                        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+                        NET_RX_AVAIL.idx = NET_RX_AVAIL.idx.wrapping_add(1);
+                        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+                        mmio32w(self.base, 0x050, 0);
                         return Some(copied);
                     }
                     continue;
@@ -1653,6 +1660,230 @@ fn parse_icmp_reply(frame: &[u8], expected_source: [u8; 4], sequence: u16) -> bo
     identifier == 0x1234 && received == sequence
 }
 
+/// Builds an Ethernet/IPv4/UDP frame. The UDP checksum is left zero, which
+/// IPv4 explicitly permits.
+fn build_udp(
+    frame: &mut [u8],
+    mac: [u8; 6],
+    destination_mac: [u8; 6],
+    source_ip: [u8; 4],
+    destination_ip: [u8; 4],
+    source_port: u16,
+    destination_port: u16,
+    payload: &[u8],
+) -> Option<usize> {
+    let udp_length = 8 + payload.len();
+    let total_length = 20 + udp_length;
+    if frame.len() < 14 + total_length {
+        return None;
+    }
+    for byte in frame[..14 + total_length].iter_mut() {
+        *byte = 0;
+    }
+    frame[0..6].copy_from_slice(&destination_mac);
+    frame[6..12].copy_from_slice(&mac);
+    net_write_u16(frame, 12, 0x0800);
+    let ip = 14;
+    frame[ip] = 0x45;
+    net_write_u16(frame, ip + 2, total_length as u16);
+    net_write_u16(frame, ip + 4, 0x0002);
+    frame[ip + 8] = 64;
+    frame[ip + 9] = 17; // UDP
+    frame[ip + 12..ip + 16].copy_from_slice(&source_ip);
+    frame[ip + 16..ip + 20].copy_from_slice(&destination_ip);
+    let header_checksum = net_checksum(&frame[ip..ip + 20]);
+    net_write_u16(frame, ip + 10, header_checksum);
+    let udp = ip + 20;
+    net_write_u16(frame, udp, source_port);
+    net_write_u16(frame, udp + 2, destination_port);
+    net_write_u16(frame, udp + 4, udp_length as u16);
+    net_write_u16(frame, udp + 6, 0);
+    frame[udp + 8..udp + 8 + payload.len()].copy_from_slice(payload);
+    Some(14 + total_length)
+}
+
+/// Returns (source IP, source port, UDP payload) for a frame addressed to
+/// `destination_port`.
+fn parse_udp(frame: &[u8], destination_port: u16) -> Option<([u8; 4], u16, &[u8])> {
+    if frame.len() < 14 + 20 + 8 || frame[12..14] != [0x08, 0x00] {
+        return None;
+    }
+    let header_length = ((frame[14] & 0xf) as usize) * 4;
+    if header_length < 20 || frame[23] != 17 {
+        return None;
+    }
+    let total_length = u16::from_be_bytes([frame[16], frame[17]]) as usize;
+    if total_length < header_length + 8 || frame.len() < 14 + total_length {
+        return None;
+    }
+    let udp = 14 + header_length;
+    if u16::from_be_bytes([frame[udp + 2], frame[udp + 3]]) != destination_port {
+        return None;
+    }
+    let source_port = u16::from_be_bytes([frame[udp], frame[udp + 1]]);
+    let mut source_ip = [0u8; 4];
+    source_ip.copy_from_slice(&frame[26..30]);
+    Some((source_ip, source_port, &frame[udp + 8..14 + total_length]))
+}
+
+const DHCP_MAGIC: [u8; 4] = [0x63, 0x82, 0x53, 0x63];
+
+#[derive(Clone, Copy, Default)]
+struct DhcpReply {
+    message_type: u8,
+    address: [u8; 4],
+    subnet: [u8; 4],
+    router: [u8; 4],
+    server: [u8; 4],
+}
+
+/// Builds a BOOTP/DHCP payload.
+fn build_dhcp(
+    buffer: &mut [u8],
+    mac: [u8; 6],
+    message_type: u8,
+    requested: Option<[u8; 4]>,
+    server: Option<[u8; 4]>,
+) -> usize {
+    for byte in buffer[..240].iter_mut() {
+        *byte = 0;
+    }
+    buffer[0] = 1; // BOOTREQUEST
+    buffer[1] = 1; // Ethernet
+    buffer[2] = 6; // hardware address length
+    buffer[4..8].copy_from_slice(&0x1234_5678u32.to_be_bytes()); // xid
+    net_write_u16(buffer, 10, 0x8000); // broadcast
+    buffer[28..34].copy_from_slice(&mac);
+    buffer[236..240].copy_from_slice(&DHCP_MAGIC);
+    let mut offset = 240;
+    buffer[offset] = 53;
+    buffer[offset + 1] = 1;
+    buffer[offset + 2] = message_type;
+    offset += 3;
+    if let Some(ip) = requested {
+        buffer[offset] = 50;
+        buffer[offset + 1] = 4;
+        buffer[offset + 2..offset + 6].copy_from_slice(&ip);
+        offset += 6;
+    }
+    if let Some(ip) = server {
+        buffer[offset] = 54;
+        buffer[offset + 1] = 4;
+        buffer[offset + 2..offset + 6].copy_from_slice(&ip);
+        offset += 6;
+    }
+    buffer[offset] = 55; // parameter request list
+    buffer[offset + 1] = 3;
+    buffer[offset + 2] = 1; // subnet mask
+    buffer[offset + 3] = 3; // router
+    buffer[offset + 4] = 6; // DNS
+    offset += 5;
+    buffer[offset] = 255;
+    offset += 1;
+    // BOOTP/DHCP messages have a 300-byte minimum; slirp validates the size.
+    while offset < 300 {
+        buffer[offset] = 0;
+        offset += 1;
+    }
+    offset
+}
+
+fn parse_dhcp(payload: &[u8]) -> Option<DhcpReply> {
+    if payload.len() < 240 || payload[0] != 2 {
+        return None;
+    }
+    if payload[236..240] != DHCP_MAGIC {
+        return None;
+    }
+    let mut reply = DhcpReply::default();
+    reply.address.copy_from_slice(&payload[16..20]); // yiaddr
+    let mut offset = 240;
+    while offset < payload.len() {
+        let kind = payload[offset];
+        if kind == 255 {
+            break;
+        }
+        if kind == 0 {
+            offset += 1;
+            continue;
+        }
+        if offset + 2 > payload.len() {
+            break;
+        }
+        let length = payload[offset + 1] as usize;
+        if offset + 2 + length > payload.len() {
+            break;
+        }
+        let value = &payload[offset + 2..offset + 2 + length];
+        match kind {
+            53 if length >= 1 => reply.message_type = value[0],
+            1 if length >= 4 => reply.subnet.copy_from_slice(&value[..4]),
+            3 if length >= 4 => reply.router.copy_from_slice(&value[..4]),
+            54 if length >= 4 => reply.server.copy_from_slice(&value[..4]),
+            _ => {}
+        }
+        offset += 2 + length;
+    }
+    Some(reply)
+}
+
+/// Performs DHCP DISCOVER/OFFER/REQUEST/ACK and returns the lease.
+fn dhcp_exchange(net: &mut VirtioNet, frame: &mut [u8], tx: &mut [u8]) -> Option<DhcpReply> {
+    let broadcast = [0xff; 6];
+    let mut payload = [0u8; 300];
+
+    let length = build_dhcp(&mut payload, net.mac, 1, None, None);
+    let frame_length = build_udp(
+        tx, net.mac, broadcast, [0, 0, 0, 0], [255, 255, 255, 255], 68, 67, &payload[..length],
+    )?;
+    if !net.transmit(&tx[..frame_length]) {
+        return None;
+    }
+    let mut offer = None;
+    for _ in 0..8 {
+        if let Some(received) = net.receive(2_000_000, frame) {
+            if let Some((_, _, body)) = parse_udp(&frame[..received], 68) {
+                if let Some(reply) = parse_dhcp(body) {
+                    if reply.message_type == 2 {
+                        offer = Some(reply);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let offer = offer?;
+
+    let length = build_dhcp(&mut payload, net.mac, 3, Some(offer.address), Some(offer.server));
+    let frame_length = build_udp(
+        tx, net.mac, broadcast, [0, 0, 0, 0], [255, 255, 255, 255], 68, 67, &payload[..length],
+    )?;
+    if !net.transmit(&tx[..frame_length]) {
+        return None;
+    }
+    for _ in 0..8 {
+        if let Some(received) = net.receive(2_000_000, frame) {
+            if let Some((_, _, body)) = parse_udp(&frame[..received], 68) {
+                if let Some(reply) = parse_dhcp(body) {
+                    if reply.message_type == 5 {
+                        return Some(reply);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn serial_print_ip(ip: [u8; 4]) {
+    crate::serial_write_u64(ip[0] as u64);
+    crate::serial_write(".");
+    crate::serial_write_u64(ip[1] as u64);
+    crate::serial_write(".");
+    crate::serial_write_u64(ip[2] as u64);
+    crate::serial_write(".");
+    crate::serial_write_u64(ip[3] as u64);
+}
 /// Brings up virtio-net, resolves the QEMU user-network gateway with ARP and
 /// pings it, proving an end-to-end IPv4/ICMP RX path.
 pub(crate) fn virtio_net_smoke() -> bool {
@@ -1661,8 +1892,8 @@ pub(crate) fn virtio_net_smoke() -> bool {
     };
     let local = [10, 0, 2, 15];
     let gateway = [10, 0, 2, 2];
-    let mut frame = [0u8; 256];
-    let mut tx = [0u8; 128];
+    let mut frame = [0u8; 2048];
+    let mut tx = [0u8; 512];
 
     let length = build_arp_request(&mut tx, net.mac, local, gateway);
     let mut gateway_mac = None;
@@ -1703,6 +1934,14 @@ pub(crate) fn virtio_net_smoke() -> bool {
             pings += 1;
         }
     }
+    let mut dhcp_ok = false;
+    let mut lease = DhcpReply::default();
+    if pings >= 2 {
+        if let Some(acknowledgement) = dhcp_exchange(&mut net, &mut frame, &mut tx) {
+            lease = acknowledgement;
+            dhcp_ok = true;
+        }
+    }
     net.reset();
     crate::serial_write("ginux: aarch64 virtio-net rx used=");
     crate::serial_write_u64(unsafe { core::ptr::read_volatile(&NET_RX_USED.idx) } as u64);
@@ -1711,9 +1950,20 @@ pub(crate) fn virtio_net_smoke() -> bool {
     crate::serial_write("\r\n");
     if pings >= 2 {
         crate::serial_write("ginux: aarch64 virtio-net ICMP OK\r\n");
-        true
     } else {
         crate::serial_write("ginux: aarch64 virtio-net ICMP FAIL\r\n");
-        false
     }
+    if dhcp_ok {
+        crate::serial_write("ginux: aarch64 virtio-net DHCP ip=");
+        serial_print_ip(lease.address);
+        crate::serial_write(" mask=");
+        serial_print_ip(lease.subnet);
+        crate::serial_write(" gw=");
+        serial_print_ip(lease.router);
+        crate::serial_write("\r\n");
+        crate::serial_write("ginux: aarch64 virtio-net DHCP OK\r\n");
+    } else {
+        crate::serial_write("ginux: aarch64 virtio-net DHCP FAIL\r\n");
+    }
+    pings >= 2 && dhcp_ok
 }
