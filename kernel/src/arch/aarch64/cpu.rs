@@ -119,7 +119,7 @@ pub(crate) fn activate_user_context(root: u64, fs_base: u64) -> bool {
 }
 
 pub(crate) fn activate_user_root(root: u64) -> bool {
-    false
+    super::paging::activate_user_root(root)
 }
 
 pub(crate) fn begin_configured_container() {}

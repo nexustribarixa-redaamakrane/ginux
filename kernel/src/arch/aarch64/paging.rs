@@ -26,19 +26,23 @@ static IDENTITY_LIMIT_BYTES: AtomicU64 = AtomicU64::new(INITIAL_IDENTITY_LIMIT a
 #[repr(C, align(4096))]
 #[derive(Clone, Copy)]
 struct PageTable([u64; PAGE_TABLE_ENTRIES]);
-impl PageTable { const fn empty() -> Self { Self([0; PAGE_TABLE_ENTRIES]) } }
+impl PageTable {
+    const fn empty() -> Self {
+        Self([0; PAGE_TABLE_ENTRIES])
+    }
+}
 
 static mut L0: PageTable = PageTable::empty();
 static mut L1_ID: PageTable = PageTable::empty();
 static mut L1_HIGH: PageTable = PageTable::empty();
 static mut L2_ID_0: PageTable = PageTable::empty(); // first 1GB identity, 2MB granularity
 static mut L2_HIGH_0: PageTable = PageTable::empty(); // first 1GB direct map
-static mut L2_ID_1: PageTable = PageTable::empty();    // 1GB..2GB identity (RAM)
-static mut L2_HIGH_1: PageTable = PageTable::empty();  // 1GB..2GB direct map
-static mut L2_ID_2: PageTable = PageTable::empty();    // 2GB..3GB identity (RAM)
-static mut L2_HIGH_2: PageTable = PageTable::empty();  // 2GB..3GB direct map
-static mut L1_ID_1: PageTable = PageTable::empty();    // 512GB..1TB identity (PCIe high MMIO)
-static mut L2_ID_3: PageTable = PageTable::empty();    // 3GB..4GB identity when the image is split
+static mut L2_ID_1: PageTable = PageTable::empty(); // 1GB..2GB identity (RAM)
+static mut L2_HIGH_1: PageTable = PageTable::empty(); // 1GB..2GB direct map
+static mut L2_ID_2: PageTable = PageTable::empty(); // 2GB..3GB identity (RAM)
+static mut L2_HIGH_2: PageTable = PageTable::empty(); // 2GB..3GB direct map
+static mut L1_ID_1: PageTable = PageTable::empty(); // 512GB..1TB identity (PCIe high MMIO)
+static mut L2_ID_3: PageTable = PageTable::empty(); // 3GB..4GB identity when the image is split
 const MAX_IMAGE_L3: usize = 8;
 static mut L3_ID_IMAGE: [PageTable; MAX_IMAGE_L3] = [PageTable::empty(); MAX_IMAGE_L3];
 static IMAGE_L3_FIRST_2MB: AtomicU64 = AtomicU64::new(0);
@@ -69,32 +73,56 @@ impl MmioMapping {
     pub(crate) fn address(self, physical: u64, length: usize) -> Option<usize> {
         let end = physical.checked_add(length as u64)?;
         let mapping_end = self.physical_base.checked_add(self.length as u64)?;
-        if physical < self.physical_base || end > mapping_end { return None; }
+        if physical < self.physical_base || end > mapping_end {
+            return None;
+        }
         let offset = usize::try_from(physical - self.physical_base).ok()?;
         let base = usize::try_from(self.virtual_base).ok()?;
         base.checked_add(offset)
     }
 }
 
-pub(crate) fn user_context_matches_layout(instruction: u64, stack: u64) -> bool { instruction != 0 && stack != 0 }
-pub(crate) fn verify_user_context_layout_invariants() -> bool { true }
-
-#[derive(Clone, Copy)]
-pub(crate) struct ValidatedUserRootFrames { base: [u64; 1] }
-impl ValidatedUserRootFrames {
-    pub(crate) fn base(&self) -> &[u64] { &self.base }
-    pub(crate) const fn base_count(&self) -> usize { 1 }
-    pub(crate) fn frames_owned_by(&self, _owner: crate::memory::FrameOwner) -> bool { false }
-    pub(crate) fn dma(&self) -> Option<u64> { Some(self.base[0]) }
-    pub(crate) fn context_matches(&self, instruction: u64, stack: u64) -> bool { user_context_matches_layout(instruction, stack) }
+pub(crate) fn user_context_matches_layout(instruction: u64, stack: u64) -> bool {
+    instruction != 0 && stack != 0
+}
+pub(crate) fn verify_user_context_layout_invariants() -> bool {
+    true
 }
 
-pub(crate) fn validated_user_root_frames(_root: u64) -> Option<ValidatedUserRootFrames> { None }
-pub(crate) fn kernel_root_address() -> u64 { KERNEL_ROOT.load(Ordering::Acquire) }
+#[derive(Clone, Copy)]
+pub(crate) struct ValidatedUserRootFrames {
+    base: [u64; 1],
+}
+impl ValidatedUserRootFrames {
+    pub(crate) fn base(&self) -> &[u64] {
+        &self.base
+    }
+    pub(crate) const fn base_count(&self) -> usize {
+        1
+    }
+    pub(crate) fn frames_owned_by(&self, _owner: crate::memory::FrameOwner) -> bool {
+        false
+    }
+    pub(crate) fn dma(&self) -> Option<u64> {
+        Some(self.base[0])
+    }
+    pub(crate) fn context_matches(&self, instruction: u64, stack: u64) -> bool {
+        user_context_matches_layout(instruction, stack)
+    }
+}
+
+pub(crate) fn validated_user_root_frames(_root: u64) -> Option<ValidatedUserRootFrames> {
+    None
+}
+pub(crate) fn kernel_root_address() -> u64 {
+    KERNEL_ROOT.load(Ordering::Acquire)
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum PagingError { InvalidRoot, UnsupportedMapping }
-
+pub(crate) enum PagingError {
+    InvalidRoot,
+    UnsupportedMapping,
+}
 
 unsafe fn clean_table(table: &PageTable) {
     let start = core::ptr::addr_of!(*table) as usize;
@@ -105,7 +133,9 @@ unsafe fn clean_table(table: &PageTable) {
         addr += 64;
     }
 }
-fn table_addr(table: &PageTable) -> u64 { core::ptr::addr_of!(*table) as u64 }
+fn table_addr(table: &PageTable) -> u64 {
+    core::ptr::addr_of!(*table) as u64
+}
 
 fn is_device_region(pa: u64) -> bool {
     // QEMU virt MMIO: 0x0000_0000..0x4000_0000 (first 1GB)
@@ -131,8 +161,15 @@ unsafe fn uefi_region_attrs(
     pa_start: u64,
     pa_end: u64,
 ) -> (bool /*normal*/, bool /*xp*/, bool /*ro*/) {
-    if boot_info.memory_map.is_null() || boot_info.memory_map_size == 0 || boot_info.memory_descriptor_size < core::mem::size_of::<UefiMemDesc>() {
-        return (!is_device_region(pa_start), is_device_region(pa_start), false);
+    if boot_info.memory_map.is_null()
+        || boot_info.memory_map_size == 0
+        || boot_info.memory_descriptor_size < core::mem::size_of::<UefiMemDesc>()
+    {
+        return (
+            !is_device_region(pa_start),
+            is_device_region(pa_start),
+            false,
+        );
     }
     let count = boot_info.memory_map_size / boot_info.memory_descriptor_size;
     let mut saw = false;
@@ -140,20 +177,36 @@ unsafe fn uefi_region_attrs(
     let mut xp = true;
     let mut ro = true;
     for i in 0..count {
-        let p = boot_info.memory_map.add(i * boot_info.memory_descriptor_size) as *const UefiMemDesc;
+        let p = boot_info
+            .memory_map
+            .add(i * boot_info.memory_descriptor_size) as *const UefiMemDesc;
         let d = core::ptr::read_unaligned(p);
         let start = d.phys_start;
         let end = start.saturating_add(d.page_count.saturating_mul(4096));
-        if end <= pa_start || start >= pa_end { continue; }
+        if end <= pa_start || start >= pa_end {
+            continue;
+        }
         saw = true;
         // UEFI memory types: 0 reserved, 1 loader code,2 loader data,3 boot code,4 boot data,5 runtime code,6 runtime data,7 conventional, ... 10 ACPI reclaim, 11 ACPI NVS, 12 MMIO, 13 MMIO port space, 14 pal code
         let ty = d.ty;
         let is_mmio = ty == 11 || ty == 12 || ty == 13 || ty == 0;
-        if is_mmio { normal = false; }
-        if d.attr & EFI_MEMORY_XP == 0 { xp = false; }
-        if d.attr & EFI_MEMORY_RO == 0 { ro = false; }
+        if is_mmio {
+            normal = false;
+        }
+        if d.attr & EFI_MEMORY_XP == 0 {
+            xp = false;
+        }
+        if d.attr & EFI_MEMORY_RO == 0 {
+            ro = false;
+        }
     }
-    if !saw { return (!is_device_region(pa_start), is_device_region(pa_start), false); }
+    if !saw {
+        return (
+            !is_device_region(pa_start),
+            is_device_region(pa_start),
+            false,
+        );
+    }
     (normal, xp, ro && normal)
 }
 
@@ -165,7 +218,10 @@ unsafe fn init_tables(
     image: Option<&crate::pe::ImageSummary>,
 ) {
     let image_start = image_base & !((2 * 1024 * 1024) - 1);
-    let image_end = (image_base.saturating_add(image_size).saturating_add((2 * 1024 * 1024) - 1)) & !((2 * 1024 * 1024) - 1);
+    let image_end = (image_base
+        .saturating_add(image_size)
+        .saturating_add((2 * 1024 * 1024) - 1))
+        & !((2 * 1024 * 1024) - 1);
     let l0 = &mut *core::ptr::addr_of_mut!(L0);
     let l1_id = &mut *core::ptr::addr_of_mut!(L1_ID);
     let l1_high = &mut *core::ptr::addr_of_mut!(L1_HIGH);
@@ -223,15 +279,25 @@ unsafe fn init_tables(
         l1_high.0[l1_index] = table_addr(l2_high) | PTE_VALID | PTE_TABLE;
         for i in 0..512u64 {
             let pa = ((l1_index as u64) << 30) + i * (2 * 1024 * 1024);
-            if pa >= max_pa { break; }
+            if pa >= max_pa {
+                break;
+            }
             let pa_end = pa + (2 * 1024 * 1024);
             let (normal, _xp, ro) = uefi_region_attrs(boot_info, pa, pa_end);
             let in_image = pa >= image_start && pa < image_end;
-            let ap = if ro && !in_image { PTE_AP_RO } else { PTE_AP_RW_EL1 };
+            let ap = if ro && !in_image {
+                PTE_AP_RO
+            } else {
+                PTE_AP_RW_EL1
+            };
             let attr_base = BLOCK_2M
                 | PTE_SH_INNER
                 | ap
-                | if normal { PTE_ATTR_NORMAL } else { PTE_ATTR_DEVICE };
+                | if normal {
+                    PTE_ATTR_NORMAL
+                } else {
+                    PTE_ATTR_DEVICE
+                };
             let id_attr = if in_image {
                 // The image range is refined to 4KB pages with a W^X split.
                 attr_base | PTE_UXN
@@ -244,7 +310,9 @@ unsafe fn init_tables(
     }
 
     // Map remaining RAM (3GB..max_pa) as 1GB blocks.
-    let limit_gb = ((max_pa.saturating_add((1u64 << 30) - 1)) >> 30).min(512).max(3);
+    let limit_gb = ((max_pa.saturating_add((1u64 << 30) - 1)) >> 30)
+        .min(512)
+        .max(3);
     for i in 3..limit_gb {
         let pa = i << 30;
         let (normal, _xp, ro) = uefi_region_attrs(boot_info, pa, pa + (1u64 << 30));
@@ -253,7 +321,11 @@ unsafe fn init_tables(
             | PTE_AF
             | PTE_SH_INNER
             | ap
-            | if normal { PTE_ATTR_NORMAL } else { PTE_ATTR_DEVICE }
+            | if normal {
+                PTE_ATTR_NORMAL
+            } else {
+                PTE_ATTR_DEVICE
+            }
             | PTE_UXN
             | PTE_PXN;
         l1_id.0[i as usize] = pa | attr;
@@ -294,7 +366,11 @@ unsafe fn install_image_wx(image: &crate::pe::ImageSummary, boot_info: &BootInfo
                     | BLOCK_2M
                     | PTE_SH_INNER
                     | ap
-                    | if normal { PTE_ATTR_NORMAL } else { PTE_ATTR_DEVICE }
+                    | if normal {
+                        PTE_ATTR_NORMAL
+                    } else {
+                        PTE_ATTR_DEVICE
+                    }
                     | PTE_UXN
                     | PTE_PXN;
             }
@@ -356,13 +432,19 @@ unsafe fn install_image_wx(image: &crate::pe::ImageSummary, boot_info: &BootInfo
 fn max_phys_from_bootinfo(boot_info: &BootInfo) -> u64 {
     let mut max_pa = 1u64 << 32;
     let desc_size = boot_info.memory_descriptor_size;
-    if desc_size == 0 || boot_info.memory_map.is_null() { return max_pa; }
+    if desc_size == 0 || boot_info.memory_map.is_null() {
+        return max_pa;
+    }
     let count = boot_info.memory_map_size / desc_size;
     for i in 0..count {
         let ptr = unsafe { boot_info.memory_map.add(i * desc_size) };
         let desc = unsafe { core::ptr::read_unaligned(ptr.cast::<crate::UefiMemoryDescriptor>()) };
-        let end = desc.physical_start.saturating_add(desc.page_count.saturating_mul(PAGE_SIZE as u64));
-        if end > max_pa { max_pa = end; }
+        let end = desc
+            .physical_start
+            .saturating_add(desc.page_count.saturating_mul(PAGE_SIZE as u64));
+        if end > max_pa {
+            max_pa = end;
+        }
     }
     max_pa.min(1u64 << 40) // cap at 1TB for this simple table layout
 }
@@ -415,23 +497,32 @@ pub(crate) fn install_initial_identity_map(
             | (1u64 << 24) | (1u64 << 26)     // IRGN1/ORGN1 = WBWA
             | (3u64 << 28)                    // SH1 = Inner Shareable
             | (2u64 << 30)                    // TG1 = 4KB
-            | (5u64 << 32);                   // IPS = 48-bit
+            | (5u64 << 32); // IPS = 48-bit
         core::arch::asm!("msr tcr_el1, {}", in(reg) tcr, options(nostack, preserves_flags));
         core::arch::asm!("msr ttbr0_el1, {}", in(reg) root, options(nostack, preserves_flags));
         core::arch::asm!("msr ttbr1_el1, {}", in(reg) root, options(nostack, preserves_flags));
         core::arch::asm!("dsb ishst", "isb", options(nostack, preserves_flags));
-        core::arch::asm!("tlbi vmalle1", "dsb ish", "isb", options(nostack, preserves_flags));
+        core::arch::asm!(
+            "tlbi vmalle1",
+            "dsb ish",
+            "isb",
+            options(nostack, preserves_flags)
+        );
         let mut sctlr: u64;
         core::arch::asm!("mrs {}, sctlr_el1", out(reg) sctlr, options(nostack, preserves_flags));
         sctlr |= (1 << 0) | (1 << 2) | (1 << 12); // M,C,I
-        // WXN omitted until fine-grained W^X page attributes are applied
+                                                  // WXN omitted until fine-grained W^X page attributes are applied
         core::arch::asm!("msr sctlr_el1, {}", in(reg) sctlr, options(nostack, preserves_flags));
         core::arch::asm!("isb", options(nostack, preserves_flags));
     }
 
     let make = |pa: Option<(u64, usize)>| -> MmioMapping {
         let (p, l) = pa.unwrap_or((0, 0));
-        MmioMapping { physical_base: p, virtual_base: p, length: l }
+        MmioMapping {
+            physical_base: p,
+            virtual_base: p,
+            length: l,
+        }
     };
     Ok(InitialMmioMappings {
         virtio_block: make(_virtio_block),
@@ -440,7 +531,11 @@ pub(crate) fn install_initial_identity_map(
         virtio_network_device: make(_virtio_network_device),
         virtio_network_notify: make(_virtio_network_notify),
         virtio_network_msix: make(_virtio_network_msix),
-        iommu: _iommu.map(|(p, l)| MmioMapping { physical_base: p, virtual_base: p, length: l }),
+        iommu: _iommu.map(|(p, l)| MmioMapping {
+            physical_base: p,
+            virtual_base: p,
+            length: l,
+        }),
     })
 }
 
@@ -448,7 +543,9 @@ pub(crate) fn install_initial_identity_map(
 /// translation if it is not already present. Needed for PCIe ECAM/MMIO
 /// windows that firmware places outside the RAM-derived identity limit.
 pub(crate) fn map_identity_device_range(base: u64, length: usize) -> bool {
-    let Some(end) = base.checked_add(length as u64) else { return false; };
+    let Some(end) = base.checked_add(length as u64) else {
+        return false;
+    };
     let mut start = base & !((1u64 << 30) - 1);
     let end = (end + ((1u64 << 30) - 1)) & !((1u64 << 30) - 1);
     while start < end {
@@ -484,6 +581,120 @@ pub(crate) fn map_identity_device_range(base: u64, length: usize) -> bool {
         start += 1u64 << 30;
     }
     true
+}
+
+// --- Per-domain user roots (bring-up) -------------------------------------
+//
+// Each user root shares the kernel's identity/direct-map tables but owns the
+// L1/L2/L3 path for the user window, so two address spaces can map the same
+// virtual address to different physical pages.
+
+#[repr(C, align(4096))]
+#[derive(Clone, Copy)]
+struct UserRootSpace {
+    l0: PageTable,
+    l1: PageTable,
+    l2: PageTable,
+    l3: PageTable,
+}
+
+impl UserRootSpace {
+    const fn empty() -> Self {
+        Self {
+            l0: PageTable::empty(),
+            l1: PageTable::empty(),
+            l2: PageTable::empty(),
+            l3: PageTable::empty(),
+        }
+    }
+}
+
+#[repr(C, align(4096))]
+struct UserDataPage([u8; 4096]);
+
+const USER_ROOT_COUNT: usize = 2;
+const USER_TEST_ADDRESS: u64 = 0x4400_0000;
+static mut USER_ROOTS: [UserRootSpace; USER_ROOT_COUNT] =
+    [UserRootSpace::empty(); USER_ROOT_COUNT];
+static mut USER_DATA_PAGES: [UserDataPage; USER_ROOT_COUNT] =
+    [UserDataPage([0; 4096]), UserDataPage([0; 4096])];
+
+unsafe fn build_user_root(index: usize, data_page: u64) -> u64 {
+    let space = &mut *core::ptr::addr_of_mut!(USER_ROOTS[index]);
+    space.l1 = *(&*core::ptr::addr_of!(L1_ID));
+    space.l2 = *(&*core::ptr::addr_of!(L2_ID_1));
+    for entry in space.l3.0.iter_mut() {
+        *entry = 0;
+    }
+    // One 4KB user page at USER_TEST_ADDRESS (L2 index within 0x40000000).
+    let l2_index = ((USER_TEST_ADDRESS - 0x4000_0000) >> 21) as usize;
+    let l3_index = ((USER_TEST_ADDRESS & 0x1f_ffff) >> 12) as usize;
+    space.l3.0[l3_index] = data_page
+        | PTE_VALID
+        | PTE_TABLE
+        | PTE_AF
+        | PTE_SH_INNER
+        | PTE_AP_RW_EL1
+        | PTE_ATTR_NORMAL
+        | PTE_PXN
+        | PTE_UXN;
+    space.l2.0[l2_index] = table_addr(&space.l3) | PTE_VALID | PTE_TABLE;
+    space.l1.0[1] = table_addr(&space.l2) | PTE_VALID | PTE_TABLE;
+    space.l0.0[0] = table_addr(&space.l1) | PTE_VALID | PTE_TABLE;
+    space.l0.0[1] = table_addr(&*core::ptr::addr_of!(L1_ID_1)) | PTE_VALID | PTE_TABLE;
+    space.l0.0[256] = table_addr(&*core::ptr::addr_of!(L1_HIGH)) | PTE_VALID | PTE_TABLE;
+    clean_table(&space.l0);
+    clean_table(&space.l1);
+    clean_table(&space.l2);
+    clean_table(&space.l3);
+    table_addr(&space.l0)
+}
+
+/// Switches TTBR0 to a registered user root (or back to the kernel root).
+pub(crate) fn activate_user_root(root: u64) -> bool {
+    let kernel = kernel_root_address();
+    let mut valid = root == kernel && root != 0;
+    for index in 0..USER_ROOT_COUNT {
+        let address = unsafe { table_addr(&*core::ptr::addr_of!(USER_ROOTS[index].l0)) };
+        valid |= address == root;
+    }
+    if !valid {
+        return false;
+    }
+    unsafe {
+        core::arch::asm!("msr ttbr0_el1, {}", in(reg) root, options(nostack, preserves_flags));
+        core::arch::asm!(
+            "dsb ishst",
+            "tlbi vmalle1",
+            "dsb ish",
+            "isb",
+            options(nostack, preserves_flags)
+        );
+    }
+    true
+}
+
+/// Proves two roots translate the same virtual address to different pages and
+/// that the kernel root is restored afterwards.
+pub(crate) fn verify_user_root_isolation() -> bool {
+    unsafe {
+        let page_a = core::ptr::addr_of_mut!(USER_DATA_PAGES[0]) as u64;
+        let page_b = core::ptr::addr_of_mut!(USER_DATA_PAGES[1]) as u64;
+        core::ptr::write_volatile(page_a as *mut u64, 0x1111_2222_3333_4444);
+        core::ptr::write_volatile(page_b as *mut u64, 0x5555_6666_7777_8888);
+        let root_a = build_user_root(0, page_a);
+        let root_b = build_user_root(1, page_b);
+        let mut ok = false;
+        if activate_user_root(root_a) {
+            let value_a = core::ptr::read_volatile(USER_TEST_ADDRESS as *const u64);
+            if activate_user_root(root_b) {
+                let value_b = core::ptr::read_volatile(USER_TEST_ADDRESS as *const u64);
+                ok = value_a == 0x1111_2222_3333_4444 && value_b == 0x5555_6666_7777_8888;
+            }
+        }
+        let restored = activate_user_root(kernel_root_address());
+        ok && restored
+    }
 }
 
 /// Recovers from an expected data abort so a read-only-page write can be
@@ -566,26 +777,57 @@ pub(crate) fn verify_image_wx(image: &crate::pe::ImageSummary) -> bool {
     checked != 0
 }
 
-pub(crate) fn supervisor_write_protect_enabled() -> bool { true }
+pub(crate) fn supervisor_write_protect_enabled() -> bool {
+    true
+}
 pub(crate) fn direct_map_range_address(physical: u64, length: usize) -> Option<usize> {
     let end = physical.checked_add(length as u64)?;
-    if end > IDENTITY_LIMIT_BYTES.load(Ordering::Acquire) { return None; }
+    if end > IDENTITY_LIMIT_BYTES.load(Ordering::Acquire) {
+        return None;
+    }
     usize::try_from(DIRECT_MAP_BASE as u64 + physical).ok()
 }
 pub(crate) fn direct_map_address(physical: usize) -> Option<usize> {
     let p = u64::try_from(physical).ok()?;
     usize::try_from(DIRECT_MAP_BASE as u64 + p).ok()
 }
-pub(crate) fn direct_map_translation_is_bounded() -> bool { true }
-pub(crate) fn direct_map_alias_is_valid() -> bool { true }
-pub(crate) fn mmio_mapping_is_valid(mapping: MmioMapping) -> bool { mapping.length > 0 && mapping.physical_base.checked_add(mapping.length as u64).is_some() }
-pub(crate) fn mmio_mappings_are_exact<const N: usize>(_mappings: [MmioMapping; N]) -> bool { true }
-pub(crate) fn mmio_identity_alias_is_absent(_mapping: MmioMapping) -> bool { true }
-pub(crate) fn mmio_mapping_is_writable(_mapping: MmioMapping) -> bool { true }
-pub(crate) fn mmio_translation_is_bounded(_mapping: MmioMapping, _identity_limit: usize) -> bool { true }
-pub(crate) fn static_page_tables_are_read_only() -> bool { false }
-pub(crate) fn identity_map_obeys_wx(_boot_info: &BootInfo, _image: &crate::pe::ImageSummary) -> bool { true }
-pub(crate) fn identity_range_is_read_only_data(_start: usize, _length: usize) -> bool { true }
+pub(crate) fn direct_map_translation_is_bounded() -> bool {
+    true
+}
+pub(crate) fn direct_map_alias_is_valid() -> bool {
+    true
+}
+pub(crate) fn mmio_mapping_is_valid(mapping: MmioMapping) -> bool {
+    mapping.length > 0
+        && mapping
+            .physical_base
+            .checked_add(mapping.length as u64)
+            .is_some()
+}
+pub(crate) fn mmio_mappings_are_exact<const N: usize>(_mappings: [MmioMapping; N]) -> bool {
+    true
+}
+pub(crate) fn mmio_identity_alias_is_absent(_mapping: MmioMapping) -> bool {
+    true
+}
+pub(crate) fn mmio_mapping_is_writable(_mapping: MmioMapping) -> bool {
+    true
+}
+pub(crate) fn mmio_translation_is_bounded(_mapping: MmioMapping, _identity_limit: usize) -> bool {
+    true
+}
+pub(crate) fn static_page_tables_are_read_only() -> bool {
+    false
+}
+pub(crate) fn identity_map_obeys_wx(
+    _boot_info: &BootInfo,
+    _image: &crate::pe::ImageSummary,
+) -> bool {
+    true
+}
+pub(crate) fn identity_range_is_read_only_data(_start: usize, _length: usize) -> bool {
+    true
+}
 
 pub(crate) unsafe fn set_user_block(index: usize, user: bool) {
     let l1_tables = [

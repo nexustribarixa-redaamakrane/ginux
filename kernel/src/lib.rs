@@ -522,6 +522,12 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         }
     }
 
+    if arch::current::paging::verify_user_root_isolation() {
+        serial_write("ginux: aarch64 user root isolation OK\r\n");
+    } else {
+        serial_write("ginux: aarch64 user root isolation FAIL\r\n");
+    }
+
     if arch::current::cpu::spawn_slots_self_check() {
         serial_write("ginux: aarch64 spawn slots OK\r\n");
     } else {
