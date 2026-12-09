@@ -2,9 +2,9 @@
 //! Provides the architecture interface expected by core kernel code.
 //! Many Linux ABI/runtime functions are placeholders pending full AArch64 port.
 #![allow(dead_code, unused_variables)]
+use super::paging::MmioMapping;
 use crate::memory::FrameLease;
 use crate::{control_abi, memory};
-use super::paging::MmioMapping;
 
 pub(crate) mod architecture;
 pub(crate) mod execution;
@@ -15,6 +15,7 @@ pub(crate) mod linux_random;
 pub(crate) mod linux_signal;
 pub(crate) mod linux_syscall;
 pub(crate) mod linux_time;
+pub(crate) mod native;
 pub(crate) mod user_elf;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,7 +48,12 @@ pub(crate) struct LinuxExecMapping {
 }
 
 impl LinuxExecMapping {
-    pub(crate) const EMPTY: Self = Self { address: 0, frame: 0, writable: false, executable: false };
+    pub(crate) const EMPTY: Self = Self {
+        address: 0,
+        frame: 0,
+        writable: false,
+        executable: false,
+    };
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,7 +66,13 @@ pub(crate) struct LinuxFileMapping {
 }
 
 impl LinuxFileMapping {
-    pub(crate) const EMPTY: Self = Self { address: 0, offset: 0, file_size: 0, writable: false, executable: false };
+    pub(crate) const EMPTY: Self = Self {
+        address: 0,
+        offset: 0,
+        file_size: 0,
+        writable: false,
+        executable: false,
+    };
 }
 
 pub(crate) struct LinuxProcessAddressSpaceSnapshot {
@@ -90,57 +102,114 @@ pub(crate) struct LinuxRelativeFileMapping {
 }
 
 impl LinuxRelativeFileMapping {
-    pub(crate) const EMPTY: Self = Self { relative_address: 0, offset: 0, file_size: 0, writable: false, executable: false };
+    pub(crate) const EMPTY: Self = Self {
+        relative_address: 0,
+        offset: 0,
+        file_size: 0,
+        writable: false,
+        executable: false,
+    };
 }
 
 pub(crate) const PERSISTENT_DOMAIN_CONFIG_SIZE: usize =
     16 + control_abi::DOMAIN_LIMIT * control_abi::DOMAIN_REQUEST_SIZE;
 
-pub(crate) fn activate_user_context(root: u64, fs_base: u64) -> bool { false }
+pub(crate) fn activate_user_context(root: u64, fs_base: u64) -> bool {
+    false
+}
 
-pub(crate) fn activate_user_root(root: u64) -> bool { false }
+pub(crate) fn activate_user_root(root: u64) -> bool {
+    false
+}
 
 pub(crate) fn begin_configured_container() {}
 
-pub(crate) fn buffer_configured_container_console(bytes: &[u8]) -> bool { false }
+pub(crate) fn buffer_configured_container_console(bytes: &[u8]) -> bool {
+    false
+}
 
 pub(crate) fn complete_container_pull(success: bool) {}
 
 pub(crate) fn complete_network_dhcp(success: bool) {}
 
+pub(crate) fn take_tool_spawn_request() -> Option<(
+    [u8; 255],
+    usize,
+    [u8; ginux_native_abi::NATIVE_TOOL_MAX_TEXT_SIZE],
+    usize,
+)> {
+    None
+}
+
+pub(crate) fn complete_tool_spawn(success: bool) {
+    let _ = success;
+}
+
 pub(crate) fn complete_network_ping(success: bool) {}
 
-pub(crate) fn configured_container_console_attached() -> bool { false }
+pub(crate) fn configured_container_console_attached() -> bool {
+    false
+}
 
-pub(crate) fn configured_container_image(output: &mut [u8]) -> Option<usize> { None }
+pub(crate) fn configured_container_image(output: &mut [u8]) -> Option<usize> {
+    None
+}
 
-pub(crate) fn configured_container_init(output: &mut [u8]) -> Option<usize> { None }
+pub(crate) fn configured_container_init(output: &mut [u8]) -> Option<usize> {
+    None
+}
 
-pub(crate) fn configured_container_slot() -> Option<usize> { None }
+pub(crate) fn configured_container_slot() -> Option<usize> {
+    None
+}
 
-pub(crate) fn configured_domain_uses_published_rootfs() -> bool { false }
+pub(crate) fn configured_domain_uses_published_rootfs() -> bool {
+    false
+}
 
-pub(crate) fn container_domain_id(slot: usize) -> Option<u64> { None }
+pub(crate) fn container_domain_id(slot: usize) -> Option<u64> {
+    None
+}
 
-pub(crate) fn container_image_matches(slot: usize, image: &[u8]) -> bool { false }
+pub(crate) fn container_image_matches(slot: usize, image: &[u8]) -> bool {
+    false
+}
 
-pub(crate) fn current_container_slot() -> Option<usize> { None }
+pub(crate) fn current_container_slot() -> Option<usize> {
+    None
+}
 
-pub(crate) fn current_linux_execution_instance() -> usize { 0 }
+pub(crate) fn current_linux_execution_instance() -> usize {
+    0
+}
 
-pub(crate) fn detached_container_lifecycle_pending() -> bool { false }
+pub(crate) fn detached_container_lifecycle_pending() -> bool {
+    false
+}
 
-pub(crate) fn enable_container_management() -> bool { false }
+pub(crate) fn enable_container_management() -> bool {
+    false
+}
 
-pub(crate) fn enable_execute_disable() -> bool { false }
+pub(crate) fn enable_execute_disable() -> bool {
+    false
+}
 
-pub(crate) fn enable_supervisor_access_prevention() -> bool { false }
+pub(crate) fn enable_supervisor_access_prevention() -> bool {
+    false
+}
 
-pub(crate) fn enable_supervisor_execution_prevention() -> bool { false }
+pub(crate) fn enable_supervisor_execution_prevention() -> bool {
+    false
+}
 
-pub(crate) fn enable_user_mode_instruction_prevention() -> bool { false }
+pub(crate) fn enable_user_mode_instruction_prevention() -> bool {
+    false
+}
 
-pub(crate) fn execute_disable_enabled() -> bool { false }
+pub(crate) fn execute_disable_enabled() -> bool {
+    false
+}
 
 pub(crate) fn execute_native_auxiliary(
     entry: usize,
@@ -149,7 +218,8 @@ pub(crate) fn execute_native_auxiliary(
     capability: u64,
     domain_id: u64,
     service_identity: u64,
-) {}
+) {
+}
 
 pub(crate) fn execute_native_controller(
     entry: usize,
@@ -162,36 +232,53 @@ pub(crate) fn execute_native_controller(
     input_handle: u64,
     domain_id: u64,
     service_identity: u64,
-) {}
+) {
+}
 
 pub(crate) fn export_persistent_domain_configuration(
     output: &mut [u8; PERSISTENT_DOMAIN_CONFIG_SIZE],
-) -> bool { false }
+) -> bool {
+    false
+}
 
 pub(crate) fn fail_configured_container() {}
 
 pub(crate) fn import_persistent_domain_configuration(
     input: &[u8; PERSISTENT_DOMAIN_CONFIG_SIZE],
-) -> bool { false }
+) -> bool {
+    false
+}
 
-pub(crate) fn initialize_user_call_gate() -> bool { false }
+pub(crate) fn initialize_user_call_gate() -> bool {
+    false
+}
 
 pub(crate) fn linux_boot_profile_record_lifecycle_phase(index: usize, started: u64) {}
 
 pub(crate) fn linux_exec_mapping_plan(
     plan: &crate::linux_elf::LoadPlan<'_>,
-) -> Option<([LinuxExecMapping; LINUX_EXEC_MAPPING_LIMIT], usize)> { None }
+) -> Option<([LinuxExecMapping; LINUX_EXEC_MAPPING_LIMIT], usize)> {
+    None
+}
 
-pub(crate) fn linux_file_timestamp() -> (i64, i64) { todo!("aarch64 cpu::linux_file_timestamp") }
+pub(crate) fn linux_file_timestamp() -> (i64, i64) {
+    todo!("aarch64 cpu::linux_file_timestamp")
+}
 
-pub(crate) fn linux_runtime_diagnostics() -> (Option<u8>, Option<u64>) { todo!("aarch64 cpu::linux_runtime_diagnostics") }
+pub(crate) fn linux_runtime_diagnostics() -> (Option<u8>, Option<u64>) {
+    todo!("aarch64 cpu::linux_runtime_diagnostics")
+}
 
 pub(crate) fn live_linux_process_address_space_snapshot(
-) -> Option<&'static LinuxProcessAddressSpaceSnapshot> { None }
+) -> Option<&'static LinuxProcessAddressSpaceSnapshot> {
+    None
+}
 
 pub(crate) fn mark_configured_container_booting() {}
 
-pub(crate) fn publish_linux_abi_test_results() -> bool { false }
+pub(crate) fn publish_linux_abi_test_results() -> bool {
+    false
+}
 
 pub(crate) fn request_container_install() {}
 
@@ -201,51 +288,93 @@ pub(crate) fn resume_live_linux_process(
     fs_base: u64,
     general: [u64; 15],
     rflags: u64,
-) -> bool { false }
+) -> bool {
+    false
+}
 
-pub(crate) fn service_address_space_frames_were_transferred() -> bool { false }
+pub(crate) fn service_address_space_frames_were_transferred() -> bool {
+    false
+}
 
-pub(crate) fn service_restart_stack_was_scrubbed() -> bool { false }
+pub(crate) fn service_restart_stack_was_scrubbed() -> bool {
+    false
+}
 
 pub(crate) fn stop_configured_container() {}
 
-pub(crate) fn supervisor_access_prevention_enabled() -> bool { false }
+pub(crate) fn supervisor_access_prevention_enabled() -> bool {
+    false
+}
 
-pub(crate) fn supervisor_execution_prevention_enabled() -> bool { false }
+pub(crate) fn supervisor_execution_prevention_enabled() -> bool {
+    false
+}
 
 pub(crate) fn suspend_configured_container() {}
 
-pub(crate) fn take_container_host_reboot_request() -> bool { false }
+pub(crate) fn take_container_host_reboot_request() -> bool {
+    false
+}
 
-pub(crate) fn take_container_host_shutdown_request() -> bool { false }
+pub(crate) fn take_container_host_shutdown_request() -> bool {
+    false
+}
 
-pub(crate) fn take_container_install_request() -> bool { false }
+pub(crate) fn take_container_install_request() -> bool {
+    false
+}
 
-pub(crate) fn take_container_pull_request() -> bool { false }
+pub(crate) fn take_container_pull_request() -> bool {
+    false
+}
 
-pub(crate) fn take_container_restart_request() -> bool { false }
+pub(crate) fn take_container_restart_request() -> bool {
+    false
+}
 
-pub(crate) fn take_network_dhcp_request() -> bool { false }
+pub(crate) fn take_network_dhcp_request() -> bool {
+    false
+}
 
-pub(crate) fn take_network_ping_request() -> Option<u32> { None }
+pub(crate) fn take_network_ping_request() -> Option<u32> {
+    None
+}
 
-pub(crate) fn user_mode_instruction_prevention_enabled() -> bool { false }
+pub(crate) fn user_mode_instruction_prevention_enabled() -> bool {
+    false
+}
 
-pub(crate) fn verify_breakpoint() -> bool { false }
+pub(crate) fn verify_breakpoint() -> bool {
+    false
+}
 
-pub(crate) fn verify_cross_cpu_linux_runtime_mechanisms() -> bool { false }
+pub(crate) fn verify_cross_cpu_linux_runtime_mechanisms() -> bool {
+    false
+}
 
-pub(crate) fn verify_linux_elf_entry(execution: &LinuxElfExecution<'_>) -> LinuxElfResult { todo!("aarch64 cpu::verify_linux_elf_entry") }
+pub(crate) fn verify_linux_elf_entry(execution: &LinuxElfExecution<'_>) -> LinuxElfResult {
+    todo!("aarch64 cpu::verify_linux_elf_entry")
+}
 
-pub(crate) fn verify_linux_mmap_frame_quota() -> bool { false }
+pub(crate) fn verify_linux_mmap_frame_quota() -> bool {
+    false
+}
 
-pub(crate) fn verify_linux_mmap_process_restore() -> bool { false }
+pub(crate) fn verify_linux_mmap_process_restore() -> bool {
+    false
+}
 
-pub(crate) fn verify_linux_tls_context_contract() -> bool { false }
+pub(crate) fn verify_linux_tls_context_contract() -> bool {
+    false
+}
 
-pub(crate) fn verify_synchronous_poll_budget() -> bool { false }
+pub(crate) fn verify_synchronous_poll_budget() -> bool {
+    false
+}
 
-pub(crate) fn verify_user_fs_base_installation() -> bool { false }
+pub(crate) fn verify_user_fs_base_installation() -> bool {
+    false
+}
 
 pub(crate) fn write_linux_runtime_syscall_trace() {}
 
@@ -261,8 +390,6 @@ pub(crate) const LINUX_DEPENDENCY_COUNT: usize = 2;
 pub(crate) const LINUX_MAIN_MAPPING_COUNT: usize = 8;
 pub(crate) const LINUX_DEPENDENCY_MAPPING_COUNT: usize = 8;
 
-
-
 #[derive(Clone, Copy)]
 pub(crate) struct LinuxElfResult {
     pub(crate) valid: bool,
@@ -272,12 +399,13 @@ pub(crate) struct LinuxElfResult {
     pub(crate) active_image_mapping_count: usize,
     pub(crate) dependency_bases: [u64; LINUX_DEPENDENCY_COUNT],
     pub(crate) main_frames: [Option<crate::memory::FrameLease>; LINUX_MAIN_MAPPING_COUNT],
-    pub(crate) dependency_frames:
-        [[Option<crate::memory::FrameLease>; LINUX_DEPENDENCY_MAPPING_COUNT]; LINUX_DEPENDENCY_COUNT],
+    pub(crate) dependency_frames: [[Option<crate::memory::FrameLease>;
+        LINUX_DEPENDENCY_MAPPING_COUNT]; LINUX_DEPENDENCY_COUNT],
     pub(crate) exec_mapping_count: usize,
     pub(crate) exec_frames: [Option<crate::memory::FrameLease>; LINUX_EXEC_MAPPING_LIMIT],
     pub(crate) retired_image_count: usize,
-    pub(crate) retired_image_frames: [Option<crate::memory::FrameLease>; LINUX_ACTIVE_IMAGE_MAPPING_LIMIT],
+    pub(crate) retired_image_frames:
+        [Option<crate::memory::FrameLease>; LINUX_ACTIVE_IMAGE_MAPPING_LIMIT],
 }
 
 impl LinuxElfResult {
@@ -338,29 +466,102 @@ pub(crate) unsafe fn with_supervisor_user_access<T>(operation: impl FnOnce() -> 
     operation()
 }
 
-pub(crate) fn linux_startup_random() -> Option<[u8; 16]> { None }
+pub(crate) fn linux_startup_random() -> Option<[u8; 16]> {
+    None
+}
 pub(crate) fn finalize_linux_exec_page_table_frames(
-    _initial: [crate::memory::FrameLease; 6], _count: usize, _replaced: bool,
-) -> bool { false }
-pub(crate) fn take_linux_exec_page_table_frames() -> [Option<crate::memory::FrameLease>; 6] { [None, None, None, None, None, None] }
-pub(crate) fn take_linux_exec_heap_frame() -> Option<crate::memory::FrameLease> { None }
-pub(crate) fn take_linux_exec_tls_frames() -> [Option<crate::memory::FrameLease>; 2] { [None, None] }
-pub(crate) fn take_linux_exec_sibling_stack_frame() -> Option<crate::memory::FrameLease> { None }
-pub(crate) unsafe fn raw_copy_from_user(_output: *mut u8, _input: *const u8, _length: usize) -> usize { 0 }
-pub(crate) unsafe fn raw_copy_to_user(_output: *mut u8, _input: *const u8, _length: usize) -> usize { 0 }
+    _initial: [crate::memory::FrameLease; 6],
+    _count: usize,
+    _replaced: bool,
+) -> bool {
+    false
+}
+pub(crate) fn take_linux_exec_page_table_frames() -> [Option<crate::memory::FrameLease>; 6] {
+    [None, None, None, None, None, None]
+}
+pub(crate) fn take_linux_exec_heap_frame() -> Option<crate::memory::FrameLease> {
+    None
+}
+pub(crate) fn take_linux_exec_tls_frames() -> [Option<crate::memory::FrameLease>; 2] {
+    [None, None]
+}
+pub(crate) fn take_linux_exec_sibling_stack_frame() -> Option<crate::memory::FrameLease> {
+    None
+}
+pub(crate) unsafe fn raw_copy_from_user(
+    _output: *mut u8,
+    _input: *const u8,
+    _length: usize,
+) -> usize {
+    0
+}
+pub(crate) unsafe fn raw_copy_to_user(
+    _output: *mut u8,
+    _input: *const u8,
+    _length: usize,
+) -> usize {
+    0
+}
 pub(crate) fn reset_process_child_execution_diagnostic() {}
-pub(crate) fn resume_suspended_linux_runtime(_mmap: u64) -> LinuxElfResult { LinuxElfResult::FAILED }
-pub(crate) fn verify_linux_copy_bounds(_base: u64, _size: usize) -> bool { false }
-pub(crate) fn execute_linux_process_child(_entry: usize, _stack: usize, _fs_base: u64, _general: [u64; 15]) -> Option<u8> { None }
-pub(crate) fn resume_native_controller(_domain_id: u64) -> bool { false }
-pub(crate) fn verify_user_copy_fault_fixups(_mapped_end: u64, _unmapped: u64) -> bool { false }
-pub(crate) fn verify_user_syscall(_entry: usize, _stack: usize, _host_handle: u64, _console_handle: u64, _ipc_handle: u64, _root_handle: u64, _service_domain: u64) -> bool { false }
-pub(crate) fn force_next_control_discovery(_domain_id: u64, _discovery_word: u64) -> bool { false }
-pub(crate) fn force_next_control_descriptor_reserved(_domain_id: u64) -> bool { false }
-pub(crate) fn domain_uses_published_rootfs(_slot: usize) -> bool { false }
+pub(crate) fn resume_suspended_linux_runtime(_mmap: u64) -> LinuxElfResult {
+    LinuxElfResult::FAILED
+}
+pub(crate) fn verify_linux_copy_bounds(_base: u64, _size: usize) -> bool {
+    false
+}
+pub(crate) fn execute_linux_process_child(
+    _entry: usize,
+    _stack: usize,
+    _fs_base: u64,
+    _general: [u64; 15],
+) -> Option<u8> {
+    None
+}
+pub(crate) fn resume_native_controller(_domain_id: u64) -> bool {
+    false
+}
+pub(crate) fn verify_user_copy_fault_fixups(_mapped_end: u64, _unmapped: u64) -> bool {
+    false
+}
+pub(crate) fn verify_user_syscall(
+    _entry: usize,
+    _stack: usize,
+    _host_handle: u64,
+    _console_handle: u64,
+    _ipc_handle: u64,
+    _root_handle: u64,
+    _service_domain: u64,
+) -> bool {
+    false
+}
+pub(crate) fn force_next_control_discovery(_domain_id: u64, _discovery_word: u64) -> bool {
+    false
+}
+pub(crate) fn force_next_control_descriptor_reserved(_domain_id: u64) -> bool {
+    false
+}
+pub(crate) fn domain_uses_published_rootfs(_slot: usize) -> bool {
+    false
+}
 
-pub(crate) fn execute_auxiliary(_entry: usize, _stack: usize, _console_handle: u64, _domain_id: u64, _service_identity: u64) {}
-pub(crate) fn execute_packet_consumer(_entry: usize, _stack: usize, _packet_handle: u64, _expected_sequence: u64, _more_pending: bool, _domain_id: u64, _service_identity: u64) {}
+pub(crate) fn execute_auxiliary(
+    _entry: usize,
+    _stack: usize,
+    _console_handle: u64,
+    _domain_id: u64,
+    _service_identity: u64,
+) {
+}
+pub(crate) fn execute_packet_consumer(
+    _entry: usize,
+    _stack: usize,
+    _packet_handle: u64,
+    _expected_sequence: u64,
+    _more_pending: bool,
+    _domain_id: u64,
+    _service_identity: u64,
+) {
+}
 
 pub(crate) fn current_cpu_index() -> usize {
     let mpidr: u64;
@@ -369,8 +570,16 @@ pub(crate) fn current_cpu_index() -> usize {
     }
     (mpidr & 0xff) as usize
 }
-pub(crate) fn stack_guard_pages() -> [usize; 0] { [] }
+pub(crate) fn stack_guard_pages() -> [usize; 0] {
+    []
+}
 
-pub(crate) fn install() -> bool { architecture::install() }
-pub(crate) fn user_interrupt_surface_is_minimal() -> bool { true }
-pub(crate) fn task_register_denies_user_io() -> bool { true }
+pub(crate) fn install() -> bool {
+    architecture::install()
+}
+pub(crate) fn user_interrupt_surface_is_minimal() -> bool {
+    true
+}
+pub(crate) fn task_register_denies_user_io() -> bool {
+    true
+}

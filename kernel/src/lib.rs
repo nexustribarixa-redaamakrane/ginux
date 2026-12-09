@@ -522,6 +522,56 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         }
     }
 
+    // Native host ABI over `svc #0x80`: a native tool runs at EL0 with a
+    // NativeToolBootV0 record in x19 and a capability-checked console.
+    {
+        static mut NATIVE_ELF: [u8; 128 * 1024] = [0; 128 * 1024];
+        let length = unsafe {
+            arch::current::pci::load_file_from_fat_disk(
+                b"NATIVE  ELF",
+                &mut *core::ptr::addr_of_mut!(NATIVE_ELF),
+            )
+        };
+        match length {
+            Some(length) => {
+                let elf = unsafe {
+                    core::slice::from_raw_parts(core::ptr::addr_of!(NATIVE_ELF) as *const u8, length)
+                };
+                if let Some(entry) = arch::current::cpu::user_elf::load_segments(elf) {
+                    let stack = arch::current::cpu::user_elf::build_startup_stack(
+                        &[b"native"],
+                        &[b"GINUX=1"],
+                        0x6fff_0000,
+                    )
+                    .unwrap_or(0);
+                    if stack != 0 {
+                        let record = ginux_native_abi::NativeToolBootV0::new(1, b"native hello");
+                        let record_address = 0x6ff0_0000u64;
+                        unsafe {
+                            core::ptr::write_unaligned(
+                                record_address as *mut ginux_native_abi::NativeToolBootV0,
+                                record,
+                            );
+                        }
+                        arch::current::cpu::native::reset();
+                        arch::current::cpu::native::set_console_capability(1);
+                        unsafe { arch::current::paging::set_user_block(1, true); }
+                        let status = arch::current::cpu::architecture::enter_el0_native(
+                            entry,
+                            stack,
+                            record_address,
+                        );
+                        unsafe { arch::current::paging::set_user_block(1, false); }
+                        serial_write("ginux: aarch64 native exit=");
+                        serial_write_u64(status);
+                        serial_write("\r\n");
+                    }
+                }
+            }
+            None => serial_write("ginux: aarch64 native disk load FAIL\r\n"),
+        }
+    }
+
     // AArch64 timer-IRQ-driven preemptive kernel run-queue demo (BSP, 3 threads).
     scheduler::aarch64_start_preempt_demo();
     let mut ok = false;

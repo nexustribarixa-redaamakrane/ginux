@@ -51,7 +51,11 @@ struct FdEntry {
     offset: usize,
 }
 
-const FD_ENTRY_FREE: FdEntry = FdEntry { kind: FD_FREE, slot: 0, offset: 0 };
+const FD_ENTRY_FREE: FdEntry = FdEntry {
+    kind: FD_FREE,
+    slot: 0,
+    offset: 0,
+};
 
 static mut FD_TABLE: [FdEntry; FD_LIMIT] = [FD_ENTRY_FREE; FD_LIMIT];
 static mut FILE_DATA: [[u8; FILE_SLOT_CAPACITY]; FILE_SLOT_LIMIT] =
@@ -83,7 +87,11 @@ pub(crate) fn reset_user_memory() {
         }
         // stdin/stdout/stderr share the console path.
         for index in 0..3 {
-            table[index] = FdEntry { kind: FD_CONSOLE, slot: index, offset: 0 };
+            table[index] = FdEntry {
+                kind: FD_CONSOLE,
+                slot: index,
+                offset: 0,
+            };
         }
     }
 }
@@ -106,7 +114,10 @@ fn user_c_string(pointer: u64, output: &mut [u8]) -> Option<usize> {
 
 /// Converts a path basename to a FAT 8.3 short name.
 fn short_name(path: &[u8]) -> Option<[u8; 11]> {
-    let start = path.iter().rposition(|byte| *byte == b'/').map_or(0, |index| index + 1);
+    let start = path
+        .iter()
+        .rposition(|byte| *byte == b'/')
+        .map_or(0, |index| index + 1);
     let name = &path[start..];
     if name.is_empty() {
         return None;
@@ -151,7 +162,9 @@ fn syscall_openat(path_pointer: u64) -> u64 {
             return EMFILE;
         };
         let Some(slot) = (0..FILE_SLOT_LIMIT).find(|slot| {
-            !table.iter().any(|entry| entry.kind == FD_FILE && entry.slot == *slot)
+            !table
+                .iter()
+                .any(|entry| entry.kind == FD_FILE && entry.slot == *slot)
         }) else {
             return EMFILE;
         };
@@ -164,7 +177,11 @@ fn syscall_openat(path_pointer: u64) -> u64 {
         };
         let lengths = &mut *core::ptr::addr_of_mut!(FILE_LENGTH);
         lengths[slot] = length;
-        table[fd] = FdEntry { kind: FD_FILE, slot, offset: 0 };
+        table[fd] = FdEntry {
+            kind: FD_FILE,
+            slot,
+            offset: 0,
+        };
         fd as u64
     }
 }
@@ -185,8 +202,8 @@ fn syscall_read(fd: u64, buffer: u64, count: u64) -> u64 {
                 let available = lengths[entry.slot].saturating_sub(entry.offset);
                 let copied = core::cmp::min(available, count as usize);
                 if copied != 0 {
-                    let source = (core::ptr::addr_of!(FILE_DATA[entry.slot]) as *const u8)
-                        .add(entry.offset);
+                    let source =
+                        (core::ptr::addr_of!(FILE_DATA[entry.slot]) as *const u8).add(entry.offset);
                     core::ptr::copy_nonoverlapping(source, buffer as *mut u8, copied);
                     entry.offset += copied;
                 }
@@ -217,7 +234,14 @@ fn syscall_uname(pointer: u64) -> u64 {
     if pointer == 0 {
         return EFAULT;
     }
-    let fields: [&[u8]; 6] = [b"Ginux", b"ginux", b"0.1.0-aarch64", b"bring-up", b"aarch64", b"(none)"];
+    let fields: [&[u8]; 6] = [
+        b"Ginux",
+        b"ginux",
+        b"0.1.0-aarch64",
+        b"bring-up",
+        b"aarch64",
+        b"(none)",
+    ];
     unsafe {
         let output = pointer as *mut u8;
         for (index, field) in fields.iter().enumerate() {
@@ -330,6 +354,20 @@ fn syscall_mmap(address: u64, length: u64, _prot: u64, flags: u64, fd: u64, _off
     }
 }
 
+/// Returns from EL0 to the kernel test/runner continuation, if one is set.
+pub(crate) fn return_to_kernel(frame: &mut ExceptionFrame, status: u64) -> bool {
+    let ret_elr = TEST_RETURN_ELR.load(Ordering::Acquire);
+    if ret_elr == 0 {
+        return false;
+    }
+    frame.elr = ret_elr;
+    frame.sp = TEST_RETURN_SP.load(Ordering::Acquire);
+    frame.spsr = 0x5; // EL1h
+    frame.regs[0] = status;
+    TEST_RETURN_ELR.store(0, Ordering::Release);
+    true
+}
+
 pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
     let nr = frame.regs[8];
     let a0 = frame.regs[0];
@@ -355,13 +393,7 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
             if crate::scheduler::aarch64_user_exit(frame, a0) {
                 return;
             }
-            let ret_elr = TEST_RETURN_ELR.load(Ordering::Acquire);
-            if ret_elr != 0 {
-                frame.elr = ret_elr;
-                frame.sp = TEST_RETURN_SP.load(Ordering::Acquire);
-                frame.spsr = 0x5; // EL1h
-                frame.regs[0] = a0;
-                TEST_RETURN_ELR.store(0, Ordering::Release);
+            if return_to_kernel(frame, a0) {
                 return;
             }
             crate::serial_write("ginux: aarch64 userspace exited\r\n");

@@ -64,13 +64,14 @@ pub(crate) fn init(boot_info: &crate::BootInfo) -> bool {
     }
 }
 
-fn ecam_base() -> usize { ECAM_BASE.load(Ordering::Acquire) as usize }
+fn ecam_base() -> usize {
+    ECAM_BASE.load(Ordering::Acquire) as usize
+}
 
 pub(crate) const VIRTIO_PCI_COMMON: u8 = 1;
 pub(crate) const VIRTIO_PCI_NOTIFY: u8 = 2;
 pub(crate) const VIRTIO_PCI_ISR: u8 = 3;
 pub(crate) const VIRTIO_PCI_DEVICE: u8 = 4;
-pub(crate) const VIRTIO_PCI_CONFIG: u8 = 5;
 
 fn config_address(bus: u8, device: u8, function: u8, offset: u16) -> usize {
     ecam_base()
@@ -93,7 +94,12 @@ fn read32(bus: u8, device: u8, function: u8, offset: u16) -> u32 {
 }
 
 fn write16(bus: u8, device: u8, function: u8, offset: u16, value: u16) {
-    unsafe { core::ptr::write_volatile(config_address(bus, device, function, offset) as *mut u16, value) }
+    unsafe {
+        core::ptr::write_volatile(
+            config_address(bus, device, function, offset) as *mut u16,
+            value,
+        )
+    }
 }
 
 fn read32_unaligned(bus: u8, device: u8, function: u8, offset: u16) -> u32 {
@@ -128,12 +134,17 @@ pub(crate) struct VirtioPci {
 }
 
 impl VirtioPci {
-    pub(crate) fn common_address(&self) -> usize { (self.common_bar + self.common_offset as u64) as usize }
-    pub(crate) fn notify_address(&self, notify_offset: u16) -> usize {
-        (self.notify_bar + self.notify_offset as u64 + notify_offset as u64 * self.notify_multiplier as u64) as usize
+    pub(crate) fn common_address(&self) -> usize {
+        (self.common_bar + self.common_offset as u64) as usize
     }
-    pub(crate) fn isr_address(&self) -> usize { (self.isr_bar + self.isr_offset as u64) as usize }
-    pub(crate) fn device_address(&self) -> usize { (self.device_bar + self.device_offset as u64) as usize }
+    pub(crate) fn notify_address(&self, notify_offset: u16) -> usize {
+        (self.notify_bar
+            + self.notify_offset as u64
+            + notify_offset as u64 * self.notify_multiplier as u64) as usize
+    }
+    pub(crate) fn isr_address(&self) -> usize {
+        (self.isr_bar + self.isr_offset as u64) as usize
+    }
 
     pub(crate) fn msix_table(&self) -> Option<(u64, u16)> {
         if self.msix_capability == 0 || self.msix_entries == 0 {
@@ -171,7 +182,13 @@ impl VirtioPci {
         } else {
             control &= !0x8000;
         }
-        write16(self.bus, self.device, self.function, capability + 2, control);
+        write16(
+            self.bus,
+            self.device,
+            self.function,
+            capability + 2,
+            control,
+        );
         read16(self.bus, self.device, self.function, capability + 2) & 0x8000
             == if enabled { 0x8000 } else { 0 }
     }
@@ -264,8 +281,14 @@ fn probe(bus: u8, device: u8, function: u8, device_id: u16) -> Option<VirtioPci>
             // Keep MSI-X disabled until the kernel explicitly programs a
             // vector; normal I/O polls the used ring.
             let control = read16(bus, device, function, capability as u16 + 2);
-            write16(bus, device, function, capability as u16 + 2, control & !0x8000);
-            msix = Some((capability as u8, control));
+            write16(
+                bus,
+                device,
+                function,
+                capability as u16 + 2,
+                control & !0x8000,
+            );
+            msix = Some((capability, control));
         }
         let next = read8(bus, device, function, capability as u16 + 1) & !3;
         if next == 0 || next == capability {

@@ -131,9 +131,14 @@ extern "C" {
 #[no_mangle]
 pub extern "C" fn ginux_aarch64_exception_handler(frame: &mut ExceptionFrame) {
     let ec = (frame.esr >> 26) & 0x3f;
-    // SVC from AArch64 lower EL
+    // SVC from AArch64. The immediate selects the ABI: `svc #0x80` is the
+    // native host gate, everything else is the Linux compatibility gate.
     if ec == 0x15 {
-        crate::arch::current::cpu::linux_syscall::handle_svc(frame);
+        if frame.esr & 0xffff == crate::arch::current::cpu::native::NATIVE_SVC_IMMEDIATE {
+            crate::arch::current::cpu::native::handle_svc(frame);
+        } else {
+            crate::arch::current::cpu::linux_syscall::handle_svc(frame);
+        }
         return;
     }
     // Expected data abort (read-only page proof): skip the faulting load/store.
@@ -244,7 +249,8 @@ core::arch::global_asm!(
     r#"
 .section .text
 .global ginux_aarch64_enter_el0
-// x0 = entry, x1 = user_sp, x2 = test_return_sp_addr, x3 = spsr
+// x0 = entry, x1 = user_sp, x2 = test_return_sp_addr, x3 = spsr,
+// x4 = native boot record (placed in x19 for the tool entry stub)
 ginux_aarch64_enter_el0:
     // Save callee-saved regs and kernel return info
     sub sp, sp, #96
@@ -260,6 +266,7 @@ ginux_aarch64_enter_el0:
     msr sp_el0, x1
     msr elr_el1, x0
     msr spsr_el1, x3
+    mov x19, x4
     mov x0, xzr
     mov x1, xzr
     mov x2, xzr
@@ -279,7 +286,6 @@ ginux_aarch64_enter_el0:
     mov x16, xzr
     mov x17, xzr
     mov x18, xzr
-    mov x19, xzr
     mov x20, xzr
     mov x21, xzr
     mov x22, xzr
@@ -313,6 +319,7 @@ extern "C" {
         user_sp: u64,
         test_return_sp_slot: *mut u64,
         spsr: u64,
+        boot_record: u64,
     ) -> u64;
     fn ginux_aarch64_user_test_return();
 }
@@ -328,10 +335,20 @@ pub(crate) fn enter_el0_preemptable(entry: u64, user_sp: u64) -> u64 {
 }
 
 fn enter_el0_with_spsr(entry: u64, user_sp: u64, spsr: u64) -> u64 {
+    enter_el0_with_record(entry, user_sp, spsr, 0)
+}
+
+/// Enters EL0 with the native boot record in x19 (native ABI tools read it
+/// in their entry stub).
+pub(crate) fn enter_el0_native(entry: u64, user_sp: u64, boot_record: u64) -> u64 {
+    enter_el0_with_record(entry, user_sp, 0x3c0, boot_record)
+}
+
+fn enter_el0_with_record(entry: u64, user_sp: u64, spsr: u64, boot_record: u64) -> u64 {
     let ret_addr = ginux_aarch64_user_test_return as *const () as usize as u64;
     let sp_slot = crate::arch::current::cpu::linux_syscall::test_return_sp_addr();
     crate::arch::current::cpu::linux_syscall::set_test_return(ret_addr, 0);
-    let ret = unsafe { ginux_aarch64_enter_el0(entry, user_sp, sp_slot, spsr) };
+    let ret = unsafe { ginux_aarch64_enter_el0(entry, user_sp, sp_slot, spsr, boot_record) };
     crate::arch::current::cpu::linux_syscall::clear_test_return();
     ret
 }

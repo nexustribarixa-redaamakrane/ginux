@@ -75,6 +75,8 @@ check_log() {
   grep -q "a64-abi: clock OK" "$log"
   grep -q "a64-abi: random OK" "$log"
   grep -q "ginux: aarch64 abi exit=0" "$log"
+  grep -q "native-echo: native hello" "$log"
+  grep -q "ginux: aarch64 native exit=0" "$log"
   grep -q "ginux: aarch64 preempt switch OK" "$log"
   grep -q "a64-preempt: thread 0 done .*saw_other=1" "$log"
   grep -q "a64-preempt: thread 1 done .*saw_other=1" "$log"
@@ -95,6 +97,7 @@ mkdir -p "$ELF_DIR"
 cp "$ROOT/tests/aarch64/userspace/hello.elf" "$ESP_DIR/TEST.ELF"
 cp "$ROOT/tests/aarch64/userspace/preempt.elf" "$ELF_DIR/PREEMPT.ELF"
 cp "$ROOT/tests/aarch64/userspace/abi.elf" "$ELF_DIR/ABI.ELF"
+cp "$ROOT/tests/aarch64/userspace/native-echo.elf" "$ELF_DIR/NATIVE.ELF"
 printf 'HELLO FROM FAT\r\n' > "$ELF_DIR/HELLO.TXT"
 
 run_case() {
