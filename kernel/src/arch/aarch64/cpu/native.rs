@@ -14,6 +14,7 @@ const NATIVE_SERVICE_EXIT_OPERATION: u64 = 2;
 const NATIVE_CONSOLE_WRITE_OPERATION: u64 = 9;
 const NATIVE_CONTROL_DESCRIPTOR_OPERATION: u64 = 10;
 const NATIVE_CONTROL_DISCOVERY_OPERATION: u64 = 0;
+const NATIVE_HOST_INSPECT_OPERATION: u64 = 32;
 const NATIVE_DOMAIN_CONTROL_OPERATION: u64 = 33;
 const NATIVE_DOMAIN_SPAWN_TOOL: u64 = 17;
 const NATIVE_DOMAIN_SPAWN_TOOL_QUERY: u64 = 18;
@@ -184,9 +185,77 @@ pub(crate) fn dispatch_ioctl(
                 Some(NATIVE_CALL_FAILED)
             }
         }
+        NATIVE_HOST_INSPECT_OPERATION => Some(host_inspect(capability, first)),
         NATIVE_DOMAIN_CONTROL_OPERATION => Some(domain_control(capability, first)),
         _ => Some(NATIVE_CALL_FAILED),
     }
+}
+
+/// Host-inspect surface (`ps`/`proc`): the AArch64 host currently has exactly
+/// one process, init at PID 1 with PPID 0.
+fn host_inspect(capability: u64, request_address: u64) -> u64 {
+    if capability == 0
+        || capability != HOST_MANAGE_CAPABILITY.load(Ordering::Acquire)
+        || request_address == 0
+    {
+        return NATIVE_CALL_FAILED;
+    }
+    let mut request = [0u8; ginux_native_abi::NATIVE_HOST_INSPECT_REQUEST_SIZE as usize];
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            request_address as *const u8,
+            request.as_mut_ptr(),
+            request.len(),
+        );
+    }
+    let size = u32::from_le_bytes(request[0..4].try_into().unwrap());
+    let version = u16::from_le_bytes(request[4..6].try_into().unwrap());
+    let command = u16::from_le_bytes(request[6..8].try_into().unwrap());
+    let cursor = u64::from_le_bytes(request[8..16].try_into().unwrap());
+    let output_address = u64::from_le_bytes(request[16..24].try_into().unwrap());
+    let output_size = u64::from_le_bytes(request[24..32].try_into().unwrap());
+    if size != ginux_native_abi::NATIVE_HOST_INSPECT_REQUEST_SIZE
+        || version != ginux_native_abi::NATIVE_HOST_INSPECT_VERSION
+        || output_address == 0
+        || output_size < u64::from(ginux_native_abi::NATIVE_HOST_INSPECT_RECORD_SIZE)
+    {
+        return NATIVE_CALL_FAILED;
+    }
+    let mut record = ginux_native_abi::NativeHostInspectRecordV0 {
+        size: ginux_native_abi::NATIVE_HOST_INSPECT_RECORD_SIZE,
+        version: ginux_native_abi::NATIVE_HOST_INSPECT_VERSION,
+        kind: ginux_native_abi::NATIVE_HOST_PROCESS_KIND_CONTROLLER,
+        state: ginux_native_abi::NATIVE_HOST_INSPECT_STATE_READY,
+        reserved: 0,
+        active_threads: 1,
+        pid: 1,
+        parent_pid: 0,
+        next_cursor: 0,
+    };
+    match command {
+        ginux_native_abi::NATIVE_HOST_PROC_ENUMERATE => {
+            if cursor != 0 {
+                return 0; // end of the process list
+            }
+            record.next_cursor = 1;
+        }
+        ginux_native_abi::NATIVE_HOST_PROC_STATUS => {
+            if cursor != 1 {
+                return 0;
+            }
+        }
+        _ => return NATIVE_CALL_FAILED,
+    }
+    let bytes = unsafe {
+        core::slice::from_raw_parts(
+            &record as *const ginux_native_abi::NativeHostInspectRecordV0 as *const u8,
+            core::mem::size_of::<ginux_native_abi::NativeHostInspectRecordV0>(),
+        )
+    };
+    unsafe {
+        core::ptr::copy_nonoverlapping(bytes.as_ptr(), output_address as *mut u8, bytes.len());
+    }
+    u64::from(ginux_native_abi::NATIVE_HOST_INSPECT_RECORD_SIZE)
 }
 
 fn domain_control(capability: u64, operation: u64) -> u64 {
@@ -214,6 +283,7 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
             }
             return;
         }
+        NATIVE_HOST_INSPECT_OPERATION => host_inspect(capability, first),
         NATIVE_DOMAIN_CONTROL_OPERATION => domain_control(capability, first),
         NATIVE_SERVICE_EXIT_OPERATION => {
             EXIT_STATUS.store(first, Ordering::Release);

@@ -82,6 +82,7 @@ check_log() {
   grep -q "ginux: aarch64 spawn demo OK" "$log"
   grep -q "a64-ioctl: discovery=4" "$log"
   grep -q "a64-ioctl: descriptor=16 version=4" "$log"
+  grep -q "a64-ioctl: proc result=40 pid=1 ppid=0" "$log"
   grep -q "ginux: aarch64 ioctl exit=0" "$log"
   grep -q "ginux: aarch64 spawn slots OK" "$log"
   grep -q "ginux: aarch64 user root isolation OK" "$log"

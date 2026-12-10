@@ -22,8 +22,34 @@ struct ControlRequest {
     second: u64,
 }
 
+#[repr(C)]
+struct HostInspectRequest {
+    size: u32,
+    version: u16,
+    command: u16,
+    cursor: u64,
+    output_address: u64,
+    output_size: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct HostInspectRecord {
+    size: u32,
+    version: u16,
+    kind: u16,
+    state: u16,
+    reserved: u16,
+    active_threads: u32,
+    pid: u64,
+    parent_pid: u64,
+    next_cursor: u64,
+}
+
 const DISCOVERY_OPERATION: u64 = 0;
 const DESCRIPTOR_OPERATION: u64 = 10;
+const HOST_INSPECT_OPERATION: u64 = 32;
+const HOST_PROC_ENUMERATE: u16 = 1;
 
 unsafe fn syscall3(nr: u64, a0: u64, a1: u64, a2: u64) -> u64 {
     let ret: u64;
@@ -131,7 +157,59 @@ extern "C" fn ginux_user_main(_sp: u64) -> ! {
     write_decimal(version as u64);
     write_str(b"\r\n");
 
-    if ((discovery >> 16) & 0xffff) == 4 && written == 16 && version == 4 {
+    let mut record = HostInspectRecord {
+        size: 0,
+        version: 0,
+        kind: 0,
+        state: 0,
+        reserved: 0,
+        active_threads: 0,
+        pid: 0,
+        parent_pid: 0,
+        next_cursor: 0,
+    };
+    let inspect_request = HostInspectRequest {
+        size: 32,
+        version: 0,
+        command: HOST_PROC_ENUMERATE,
+        cursor: 0,
+        output_address: &mut record as *mut HostInspectRecord as u64,
+        output_size: 40,
+    };
+    let inspect_control = ControlRequest {
+        size: 32,
+        version: 0,
+        reserved: 0,
+        operation: HOST_INSPECT_OPERATION,
+        first: &inspect_request as *const HostInspectRequest as u64,
+        second: 0,
+    };
+    let inspected = unsafe {
+        syscall3(
+            SYS_IOCTL,
+            3,
+            GINUX_CONTROL_IOCTL,
+            &inspect_control as *const ControlRequest as u64,
+        )
+    };
+    write_str(b"a64-ioctl: proc result=");
+    write_decimal(inspected);
+    write_str(b" pid=");
+    write_decimal(record.pid);
+    write_str(b" ppid=");
+    write_decimal(record.parent_pid);
+    write_str(b" next=");
+    write_decimal(record.next_cursor);
+    write_str(b"\r\n");
+
+    if ((discovery >> 16) & 0xffff) == 4
+        && written == 16
+        && version == 4
+        && inspected == 40
+        && record.size == 40
+        && record.pid == 1
+        && record.parent_pid == 0
+    {
         write_str(b"a64-ioctl: exit 0\r\n");
         exit(0)
     } else {
