@@ -27,16 +27,9 @@ const PRESENTATION_READY: &[u8] = b"ginux: domain desktop presentation validated
 const RECOVERY_READY: &[u8] = b"ginux: controller desktop recovery validated in ring 3\r\n";
 static SERVICE_IDENTITY: &[u8] = b"GINUX_GRAPHICS_SERVICE_V0";
 
-global_asm!(
-    r#"
-    .text
-    .global _start
-_start:
-    mov rdi, rbx
-    call ginux_graphics_service_main
-    int3
-"#
-);
+use ginux_native_abi::arch::{exit, fail, halt};
+
+ginux_native_abi::native_tool_entry!(ginux_graphics_service_main);
 
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
@@ -355,30 +348,8 @@ fn descriptor() -> NativeControlDescriptorV4 {
 fn call(operation: u64, capability: u64, first: u64, second: u64) -> u64 {
     let mut result = operation;
     unsafe {
-        asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") capability,
-            in("rsi") first,
-            in("rdx") second,
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, capability, first, second);
     }
     result
 }
 
-fn exit(status: u8) -> ! {
-    unsafe {
-        asm!(
-            "int 0x80",
-            in("rax") NATIVE_SERVICE_EXIT_OPERATION,
-            in("rdi") 0_u64,
-            in("rsi") u64::from(status),
-            options(noreturn),
-        );
-    }
-}
-
-fn fail() -> ! {
-    unsafe { asm!("int3", options(noreturn)) }
-}

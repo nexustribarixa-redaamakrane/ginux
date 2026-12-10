@@ -49,16 +49,9 @@ const FEATURE_ACCESS_PLATFORM: u32 = 1 << 1;
 const VOLUME_SECTOR_BASE: usize = 4;
 const PAYLOAD: &[u8] = b"ginux-isolated-volume\n";
 
-global_asm!(
-    r#"
-    .text
-    .global _start
-_start:
-    mov rdi, rbx
-    call ginux_volume_service_main
-    int3
-"#
-);
+use ginux_native_abi::arch::{exit, fail, halt};
+
+ginux_native_abi::native_tool_entry!(ginux_volume_service_main);
 
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
@@ -94,14 +87,7 @@ extern "C" fn ginux_volume_service_main(info: *const NativeServiceBootV0) -> ! {
 fn discover_control_abi() -> u64 {
     let mut result = NATIVE_CONTROL_DISCOVERY_OPERATION;
     unsafe {
-        asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") 0_u64,
-            in("rsi") 0_u64,
-            in("rdx") 0_u64,
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, 0_u64, 0_u64, 0_u64);
     }
     result
 }
@@ -110,14 +96,7 @@ fn discover_control_descriptor() -> NativeControlDescriptorV4 {
     let mut descriptor = NativeControlDescriptorV4::zeroed();
     let mut result = NATIVE_CONTROL_DESCRIPTOR_OPERATION;
     unsafe {
-        asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") 0_u64,
-            in("rsi") &mut descriptor as *mut NativeControlDescriptorV4 as u64,
-            in("rdx") u64::from(NATIVE_CONTROL_DESCRIPTOR_SIZE),
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, 0_u64, &mut descriptor as *mut NativeControlDescriptorV4 as u64, u64::from(NATIVE_CONTROL_DESCRIPTOR_SIZE));
     }
     if result == u64::from(NATIVE_CONTROL_DESCRIPTOR_SIZE) {
         descriptor
@@ -372,14 +351,7 @@ impl BlockDevice for VirtioBlock {
 fn wait(capability: u64, command: u64, request: u64) -> u64 {
     let mut result = NATIVE_BLOCK_WAIT_OPERATION;
     unsafe {
-        asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") capability,
-            in("rsi") command,
-            in("rdx") request,
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, capability, command, request);
     }
     result
 }
@@ -420,18 +392,3 @@ fn rejected() -> ! {
     exit(NATIVE_SERVICE_EXIT_REJECTED)
 }
 
-fn exit(status: u8) -> ! {
-    unsafe {
-        asm!(
-            "int 0x80",
-            in("rax") NATIVE_SERVICE_EXIT_OPERATION,
-            in("rdi") 0_u64,
-            in("rsi") u64::from(status),
-            options(noreturn),
-        )
-    }
-}
-
-fn fail() -> ! {
-    unsafe { asm!("hlt", options(noreturn)) }
-}

@@ -133,16 +133,9 @@ const ECHO_REPLY: [u8; 42] = [
     0x00, 0x41, 0x0f, 0xbe, 0xef, 0x00, 0x01,
 ];
 
-global_asm!(
-    r#"
-    .text
-    .global _start
-_start:
-    mov rdi, rbx
-    call ginux_network_service_main
-    int3
-"#
-);
+use ginux_native_abi::arch::{exit, fail, halt};
+
+ginux_native_abi::native_tool_entry!(ginux_network_service_main);
 
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
@@ -1506,14 +1499,7 @@ fn wait_for_tx_interrupt(capability: u64, request: u64) -> u64 {
 fn wait_for_network_interrupt(capability: u64, command: u64, request: u64) -> u64 {
     let mut result = NATIVE_NETWORK_WAIT_OPERATION;
     unsafe {
-        asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") capability,
-            in("rsi") command,
-            in("rdx") request,
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, capability, command, request);
     }
     result
 }
@@ -1521,14 +1507,7 @@ fn wait_for_network_interrupt(capability: u64, command: u64, request: u64) -> u6
 fn activate_empty_queues(capability: u64) -> u64 {
     let mut result = NATIVE_NETWORK_DEVICE_OPERATION;
     unsafe {
-        asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") capability,
-            in("rsi") NATIVE_NETWORK_DEVICE_ACTIVATE_EMPTY_QUEUES,
-            in("rdx") 0_u64,
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, capability, NATIVE_NETWORK_DEVICE_ACTIVATE_EMPTY_QUEUES, 0_u64);
     }
     result
 }
@@ -1536,13 +1515,7 @@ fn activate_empty_queues(capability: u64) -> u64 {
 fn publish_packet(capability: u64, request: &NativePacketRequestV0) -> u64 {
     let mut result = NATIVE_PACKET_PUBLISH_OPERATION;
     unsafe {
-        asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") capability,
-            in("rsi") request as *const NativePacketRequestV0 as u64,
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, capability, request as *const NativePacketRequestV0 as u64, 0);
     }
     result
 }
@@ -1550,13 +1523,7 @@ fn publish_packet(capability: u64, request: &NativePacketRequestV0) -> u64 {
 fn consume_packet(capability: u64, request: &NativePacketRequestV0) -> u64 {
     let mut result = 22_u64;
     unsafe {
-        asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") capability,
-            in("rsi") request as *const NativePacketRequestV0 as u64,
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, capability, request as *const NativePacketRequestV0 as u64, 0);
     }
     result
 }
@@ -1564,13 +1531,7 @@ fn consume_packet(capability: u64, request: &NativePacketRequestV0) -> u64 {
 fn claim_egress_packet(capability: u64, request: &NativePacketRequestV0) -> u64 {
     let mut result = NATIVE_PACKET_EGRESS_CLAIM_OPERATION;
     unsafe {
-        asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") capability,
-            in("rsi") request as *const NativePacketRequestV0 as u64,
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, capability, request as *const NativePacketRequestV0 as u64, 0);
     }
     result
 }
@@ -1578,13 +1539,7 @@ fn claim_egress_packet(capability: u64, request: &NativePacketRequestV0) -> u64 
 fn acknowledge_egress_packet(capability: u64, request: &NativePacketRequestV0) -> u64 {
     let mut result = NATIVE_PACKET_EGRESS_ACK_OPERATION;
     unsafe {
-        asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") capability,
-            in("rsi") request as *const NativePacketRequestV0 as u64,
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, capability, request as *const NativePacketRequestV0 as u64, 0);
     }
     result
 }
@@ -1592,13 +1547,7 @@ fn acknowledge_egress_packet(capability: u64, request: &NativePacketRequestV0) -
 fn wait_for_egress_packet(capability: u64, request: &NativePacketRequestV0) -> u64 {
     let mut result = NATIVE_PACKET_EGRESS_WAIT_OPERATION;
     unsafe {
-        asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") capability,
-            in("rsi") request as *const NativePacketRequestV0 as u64,
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, capability, request as *const NativePacketRequestV0 as u64, 0);
     }
     result
 }
@@ -1662,14 +1611,7 @@ fn probe_network_device(capability: u64) -> u64 {
 fn network_device_call(capability: u64, command: u64, argument: u64) -> u64 {
     let mut result = NATIVE_NETWORK_DEVICE_OPERATION;
     unsafe {
-        asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") capability,
-            in("rsi") command,
-            in("rdx") argument,
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, capability, command, argument);
     }
     result
 }
@@ -1677,14 +1619,7 @@ fn network_device_call(capability: u64, command: u64, argument: u64) -> u64 {
 fn discover_control_abi() -> u64 {
     let mut result = NATIVE_CONTROL_DISCOVERY_OPERATION;
     unsafe {
-        asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") 0_u64,
-            in("rsi") 0_u64,
-            in("rdx") 0_u64,
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, 0_u64, 0_u64, 0_u64);
     }
     result
 }
@@ -1693,14 +1628,7 @@ fn discover_control_descriptor() -> NativeControlDescriptorV4 {
     let mut descriptor = NativeControlDescriptorV4::zeroed();
     let mut result = NATIVE_CONTROL_DESCRIPTOR_OPERATION;
     unsafe {
-        asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") 0_u64,
-            in("rsi") &mut descriptor as *mut NativeControlDescriptorV4 as u64,
-            in("rdx") u64::from(NATIVE_CONTROL_DESCRIPTOR_SIZE),
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, 0_u64, &mut descriptor as *mut NativeControlDescriptorV4 as u64, u64::from(NATIVE_CONTROL_DESCRIPTOR_SIZE));
     }
     if result == u64::from(NATIVE_CONTROL_DESCRIPTOR_SIZE) {
         descriptor
@@ -1709,18 +1637,3 @@ fn discover_control_descriptor() -> NativeControlDescriptorV4 {
     }
 }
 
-fn exit(status: u8) -> ! {
-    unsafe {
-        asm!(
-            "int 0x80",
-            in("rax") NATIVE_SERVICE_EXIT_OPERATION,
-            in("rdi") 0_u64,
-            in("rsi") u64::from(status),
-            options(noreturn),
-        )
-    }
-}
-
-fn fail() -> ! {
-    unsafe { asm!("hlt", options(noreturn)) }
-}

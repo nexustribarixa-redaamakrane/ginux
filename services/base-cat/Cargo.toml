@@ -1,0 +1,15 @@
+[package]
+name = "ginux-base-cat-runtime"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "ginux-base-cat-runtime"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+ginux-native-abi = { path = "../../crates/native-abi" }

@@ -20,16 +20,9 @@ use ginux_protocol_state::{
 
 static SERVICE_IDENTITY: &[u8] = b"GINUX_PROTOCOL_SERVICE_V0";
 
-global_asm!(
-    r#"
-    .text
-    .global _start
-_start:
-    mov rdi, rbx
-    call ginux_protocol_service_main
-    int3
-"#
-);
+use ginux_native_abi::arch::{exit, fail, halt};
+
+ginux_native_abi::native_tool_entry!(ginux_protocol_service_main);
 
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
@@ -359,14 +352,7 @@ fn network_probe(capability: u64) -> u64 {
 fn native_call(operation: u64, capability: u64, first: u64, second: u64) -> u64 {
     let mut result = operation;
     unsafe {
-        asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") capability,
-            in("rsi") first,
-            in("rdx") second,
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, capability, first, second);
     }
     result
 }
@@ -390,18 +376,3 @@ fn discover_control_descriptor() -> NativeControlDescriptorV4 {
     }
 }
 
-fn exit(status: u8) -> ! {
-    unsafe {
-        asm!(
-            "int 0x80",
-            in("rax") NATIVE_SERVICE_EXIT_OPERATION,
-            in("rdi") 0_u64,
-            in("rsi") u64::from(status),
-            options(noreturn),
-        );
-    }
-}
-
-fn fail() -> ! {
-    unsafe { asm!("int3", options(noreturn)) }
-}

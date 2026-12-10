@@ -61,6 +61,20 @@ pub fn exit(status: u8) -> ! {
     }
 }
 
+/// Stops the tool after an unrecoverable state.
+pub fn halt() -> ! {
+    #[cfg(target_arch = "x86_64")]
+    {
+        unsafe { core::arch::asm!("hlt", options(noreturn)) }
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        loop {
+            unsafe { core::arch::asm!("wfe", options(nomem, nostack, preserves_flags)) }
+        }
+    }
+}
+
 /// Faults the tool after a rejected ABI contract.
 pub fn fail() -> ! {
     #[cfg(target_arch = "x86_64")]

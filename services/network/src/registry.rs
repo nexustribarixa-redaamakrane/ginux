@@ -493,14 +493,7 @@ pub(crate) unsafe fn pull(info: &NativeNetworkBootV8) -> bool {
 pub(crate) fn progress(message: &[u8]) {
     let mut result = NATIVE_PROGRESS_OPERATION;
     unsafe {
-        core::arch::asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") REGISTRY_SERVICE.progress_capability.load(Ordering::Acquire),
-            in("rsi") message.as_ptr() as u64,
-            in("rdx") message.len() as u64,
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, REGISTRY_SERVICE.progress_capability.load(Ordering::Acquire), message.as_ptr() as u64, message.len() as u64);
     }
     let _ = result;
 }
@@ -565,18 +558,12 @@ fn network_deadline() -> Instant {
 fn timestamp_frequency() -> u64 {
     let mut result = NATIVE_TIMESTAMP_FREQUENCY_OPERATION;
     unsafe {
-        core::arch::asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") 0_u64,
-            in("rsi") 0_u64,
-            in("rdx") 0_u64,
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, 0_u64, 0_u64, 0_u64);
     }
     result
 }
 
+#[cfg(target_arch = "x86_64")]
 fn timestamp_counter() -> u64 {
     let low: u32;
     let high: u32;
@@ -592,6 +579,16 @@ fn timestamp_counter() -> u64 {
         );
     }
     (u64::from(high) << 32) | u64::from(low)
+}
+
+#[cfg(target_arch = "aarch64")]
+fn timestamp_counter() -> u64 {
+    let value: u64;
+    unsafe {
+        core::arch::asm!("mrs {}, cntvct_el0", out(reg) value,
+                         options(nomem, nostack, preserves_flags));
+    }
+    value
 }
 
 pub(crate) fn set_progress_capability(capability: u64) {
@@ -1027,13 +1024,7 @@ impl Drop for StoreSink {
 fn image_store_call(capability: u64, request: &NativeImageStoreRequestV0) -> u64 {
     let mut result = NATIVE_IMAGE_STORE_OPERATION;
     unsafe {
-        core::arch::asm!(
-            "int 0x80",
-            inlateout("rax") result,
-            in("rdi") capability,
-            in("rsi") request as *const NativeImageStoreRequestV0 as u64,
-            options(nostack),
-        );
+        result = ginux_native_abi::arch::call(result, capability, request as *const NativeImageStoreRequestV0 as u64, 0);
     }
     result
 }
@@ -1204,6 +1195,7 @@ unsafe fn decode_pem(pem: &str) -> Option<&'static [u8]> {
     Some(core::slice::from_raw_parts(decoded.as_ptr(), decoded.len()))
 }
 
+#[cfg(target_arch = "x86_64")]
 fn tls_seed() -> Option<[u8; 32]> {
     if core::arch::x86_64::__cpuid(1).ecx & (1 << 30) == 0 {
         return None;
@@ -1232,6 +1224,13 @@ fn tls_seed() -> Option<[u8; 32]> {
     }
     Some(output)
 }
+#[cfg(target_arch = "aarch64")]
+fn tls_seed() -> Option<[u8; 32]> {
+    // No architectural RNG is available on the bring-up AArch64 target yet:
+    // fail closed so TLS is unavailable rather than weakly seeded.
+    None
+}
+
 
 fn read_response(
     stream: &mut impl Read,
