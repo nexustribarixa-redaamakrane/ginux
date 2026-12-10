@@ -1895,7 +1895,13 @@ struct Aarch64ThreadCtx {
 #[cfg(target_arch = "aarch64")]
 const A64_MAX_THREADS: usize = 3;
 #[cfg(target_arch = "aarch64")]
-static mut A64_CTX: [Aarch64ThreadCtx; A64_MAX_THREADS] = [Aarch64ThreadCtx { regs: [0; 31], sp: 0, elr: 0, spsr: 0, active: false }; A64_MAX_THREADS];
+static mut A64_CTX: [Aarch64ThreadCtx; A64_MAX_THREADS] = [Aarch64ThreadCtx {
+    regs: [0; 31],
+    sp: 0,
+    elr: 0,
+    spsr: 0,
+    active: false,
+}; A64_MAX_THREADS];
 #[cfg(target_arch = "aarch64")]
 static mut A64_CUR: usize = 0;
 #[cfg(target_arch = "aarch64")]
@@ -1912,18 +1918,46 @@ static A64_T1_WORK: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU6
 #[cfg(target_arch = "aarch64")]
 static A64_T2_WORK: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 #[cfg(target_arch = "aarch64")]
-unsafe extern "C" fn a64_thread1() -> ! { loop { A64_T1_WORK.fetch_add(1, core::sync::atomic::Ordering::Relaxed); core::hint::spin_loop(); } }
+unsafe extern "C" fn a64_thread1() -> ! {
+    loop {
+        A64_T1_WORK.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        core::hint::spin_loop();
+    }
+}
 #[cfg(target_arch = "aarch64")]
-unsafe extern "C" fn a64_thread2() -> ! { loop { A64_T2_WORK.fetch_add(1, core::sync::atomic::Ordering::Relaxed); core::hint::spin_loop(); } }
+unsafe extern "C" fn a64_thread2() -> ! {
+    loop {
+        A64_T2_WORK.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        core::hint::spin_loop();
+    }
+}
 
 #[cfg(target_arch = "aarch64")]
 pub(crate) fn aarch64_start_preempt_demo() {
     unsafe {
         let sp1 = core::ptr::addr_of!(A64_STACK1) as u64 + 4096 - 16;
         let sp2 = core::ptr::addr_of!(A64_STACK2) as u64 + 4096 - 16;
-        A64_CTX[0] = Aarch64ThreadCtx { regs: [0;31], sp: 0, elr: 0, spsr: 0, active: true }; // BSP/main captured on first IRQ
-        A64_CTX[1] = Aarch64ThreadCtx { regs: [0;31], sp: sp1, elr: a64_thread1 as usize as u64, spsr: 0x5, active: true };
-        A64_CTX[2] = Aarch64ThreadCtx { regs: [0;31], sp: sp2, elr: a64_thread2 as usize as u64, spsr: 0x5, active: true };
+        A64_CTX[0] = Aarch64ThreadCtx {
+            regs: [0; 31],
+            sp: 0,
+            elr: 0,
+            spsr: 0,
+            active: true,
+        }; // BSP/main captured on first IRQ
+        A64_CTX[1] = Aarch64ThreadCtx {
+            regs: [0; 31],
+            sp: sp1,
+            elr: a64_thread1 as usize as u64,
+            spsr: 0x5,
+            active: true,
+        };
+        A64_CTX[2] = Aarch64ThreadCtx {
+            regs: [0; 31],
+            sp: sp2,
+            elr: a64_thread2 as usize as u64,
+            spsr: 0x5,
+            active: true,
+        };
         A64_CUR = 0;
         A64_TICKS = [0; A64_MAX_THREADS];
         A64_RUNNING.store(true, core::sync::atomic::Ordering::Release);
@@ -1931,13 +1965,21 @@ pub(crate) fn aarch64_start_preempt_demo() {
 }
 
 #[cfg(target_arch = "aarch64")]
-pub(crate) fn aarch64_thread1_work() -> u64 { A64_T1_WORK.load(core::sync::atomic::Ordering::Relaxed) }
+pub(crate) fn aarch64_thread1_work() -> u64 {
+    A64_T1_WORK.load(core::sync::atomic::Ordering::Relaxed)
+}
 #[cfg(target_arch = "aarch64")]
-pub(crate) fn aarch64_thread2_work() -> u64 { A64_T2_WORK.load(core::sync::atomic::Ordering::Relaxed) }
+pub(crate) fn aarch64_thread2_work() -> u64 {
+    A64_T2_WORK.load(core::sync::atomic::Ordering::Relaxed)
+}
 #[cfg(target_arch = "aarch64")]
-pub(crate) fn aarch64_preempt_ticks() -> (u64, u64) { unsafe { (A64_TICKS[0], A64_TICKS[1]) } }
+pub(crate) fn aarch64_preempt_ticks() -> (u64, u64) {
+    unsafe { (A64_TICKS[0], A64_TICKS[1]) }
+}
 #[cfg(target_arch = "aarch64")]
-pub(crate) fn aarch64_preempt_ticks3() -> (u64, u64, u64) { unsafe { (A64_TICKS[0], A64_TICKS[1], A64_TICKS[2]) } }
+pub(crate) fn aarch64_preempt_ticks3() -> (u64, u64, u64) {
+    unsafe { (A64_TICKS[0], A64_TICKS[1], A64_TICKS[2]) }
+}
 
 #[cfg(target_arch = "aarch64")]
 pub(crate) fn aarch64_stop_preempt_demo() {
@@ -1945,12 +1987,20 @@ pub(crate) fn aarch64_stop_preempt_demo() {
 }
 
 #[cfg(target_arch = "aarch64")]
-pub(crate) fn aarch64_timer_preempt(frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame) {
-    if !A64_RUNNING.load(core::sync::atomic::Ordering::Acquire) { return; }
+pub(crate) fn aarch64_timer_preempt(
+    frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame,
+) {
+    if !A64_RUNNING.load(core::sync::atomic::Ordering::Acquire) {
+        return;
+    }
     // BSP-only run queue (AP-safe): APs return before touching shared state.
     let mpidr: u64;
-    unsafe { core::arch::asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nostack, preserves_flags)); }
-    if (mpidr & 0xff) != 0 { return; }
+    unsafe {
+        core::arch::asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nostack, preserves_flags));
+    }
+    if (mpidr & 0xff) != 0 {
+        return;
+    }
     unsafe {
         let cur = A64_CUR;
         A64_CTX[cur].regs = frame.regs;
@@ -1963,7 +2013,9 @@ pub(crate) fn aarch64_timer_preempt(frame: &mut crate::arch::current::cpu::archi
         let mut next = cur;
         for _ in 0..A64_MAX_THREADS {
             next = (next + 1) % A64_MAX_THREADS;
-            if A64_CTX[next].active { break; }
+            if A64_CTX[next].active {
+                break;
+            }
         }
         if next != cur && A64_CTX[next].active {
             A64_CUR = next;
@@ -2027,7 +2079,10 @@ fn a64u_next(cur: usize) -> Option<usize> {
 }
 
 #[cfg(target_arch = "aarch64")]
-fn a64u_switch_to(frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame, next: usize) {
+fn a64u_switch_to(
+    frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame,
+    next: usize,
+) {
     unsafe {
         A64U_CUR = next;
         frame.regs = A64U_CTX[next].regs;
@@ -2041,12 +2096,24 @@ fn a64u_switch_to(frame: &mut crate::arch::current::cpu::architecture::Exception
 pub(crate) fn aarch64_start_user_preempt_demo(entry: u64, stack0: u64, stack1: u64) {
     unsafe {
         A64U_CTX[0] = Aarch64UserCtx {
-            regs: [0; 31], sp: stack0, elr: entry, spsr: 0,
-            active: true, exited: false, exit_code: 0, ticks: 0,
+            regs: [0; 31],
+            sp: stack0,
+            elr: entry,
+            spsr: 0,
+            active: true,
+            exited: false,
+            exit_code: 0,
+            ticks: 0,
         };
         A64U_CTX[1] = Aarch64UserCtx {
-            regs: [0; 31], sp: stack1, elr: entry, spsr: 0,
-            active: true, exited: false, exit_code: 0, ticks: 0,
+            regs: [0; 31],
+            sp: stack1,
+            elr: entry,
+            spsr: 0,
+            active: true,
+            exited: false,
+            exit_code: 0,
+            ticks: 0,
         };
         A64U_CUR = 0;
         A64U_RUNNING.store(true, core::sync::atomic::Ordering::Release);
@@ -2065,8 +2132,12 @@ pub(crate) fn aarch64_user_preempt(
         return;
     }
     let mpidr: u64;
-    unsafe { core::arch::asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nostack, preserves_flags)); }
-    if (mpidr & 0xff) != 0 { return; }
+    unsafe {
+        core::arch::asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nostack, preserves_flags));
+    }
+    if (mpidr & 0xff) != 0 {
+        return;
+    }
     unsafe {
         let cur = A64U_CUR;
         A64U_CTX[cur].regs = frame.regs;
@@ -2132,10 +2203,20 @@ const A64S_MAX_THREADS: usize = 8;
 const A64S_MAX_CPUS: usize = 8;
 #[cfg(target_arch = "aarch64")]
 pub(crate) const A64S_THREAD_EXIT: u64 = 1000;
+#[cfg(target_arch = "aarch64")]
+pub(crate) const A64S_THREAD_BLOCK: u64 = 1001;
+#[cfg(target_arch = "aarch64")]
+pub(crate) const A64S_THREAD_WAKE: u64 = 1002;
 
 #[cfg(target_arch = "aarch64")]
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum A64sState { Free, Runnable, Running, Exited }
+enum A64sState {
+    Free,
+    Runnable,
+    Running,
+    Blocked,
+    Exited,
+}
 
 #[cfg(target_arch = "aarch64")]
 #[derive(Clone, Copy)]
@@ -2143,6 +2224,8 @@ struct A64sThread {
     state: A64sState,
     context: crate::arch::current::cpu::architecture::ExceptionFrame,
     switches: u64,
+    home_cpu: u8,
+    wake_token: u64,
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -2157,6 +2240,8 @@ const A64S_FREE_THREAD: A64sThread = A64sThread {
         far: 0,
     },
     switches: 0,
+    home_cpu: 0,
+    wake_token: 0,
 };
 
 #[cfg(target_arch = "aarch64")]
@@ -2207,14 +2292,18 @@ static mut A64S_STACK_B: A64sStack = A64sStack([0; 16 * 1024]);
 #[cfg(target_arch = "aarch64")]
 impl A64sCpuQueue {
     fn push(&mut self, id: u32) -> bool {
-        if self.count == A64S_MAX_THREADS { return false; }
+        if self.count == A64S_MAX_THREADS {
+            return false;
+        }
         self.queue[self.tail] = id;
         self.tail = (self.tail + 1) % A64S_MAX_THREADS;
         self.count += 1;
         true
     }
     fn pop(&mut self) -> Option<u32> {
-        if self.count == 0 { return None; }
+        if self.count == 0 {
+            return None;
+        }
         let id = self.queue[self.head];
         self.head = (self.head + 1) % A64S_MAX_THREADS;
         self.count -= 1;
@@ -2231,7 +2320,12 @@ fn a64s_lock() -> u64 {
         core::arch::asm!("msr daifset, #2", options(nomem, nostack, preserves_flags));
     }
     while A64S_LOCK
-        .compare_exchange_weak(false, true, core::sync::atomic::Ordering::Acquire, core::sync::atomic::Ordering::Relaxed)
+        .compare_exchange_weak(
+            false,
+            true,
+            core::sync::atomic::Ordering::Acquire,
+            core::sync::atomic::Ordering::Relaxed,
+        )
         .is_err()
     {
         core::hint::spin_loop();
@@ -2248,7 +2342,10 @@ fn a64s_unlock(flags: u64) {
 }
 
 #[cfg(target_arch = "aarch64")]
-fn a64s_new_context(entry: u64, stack_top: u64) -> crate::arch::current::cpu::architecture::ExceptionFrame {
+fn a64s_new_context(
+    entry: u64,
+    stack_top: u64,
+) -> crate::arch::current::cpu::architecture::ExceptionFrame {
     crate::arch::current::cpu::architecture::ExceptionFrame {
         regs: [0; 31],
         sp: stack_top,
@@ -2261,10 +2358,16 @@ fn a64s_new_context(entry: u64, stack_top: u64) -> crate::arch::current::cpu::ar
 
 /// Timer-IRQ entry: round-robin the current CPU's run queue.
 #[cfg(target_arch = "aarch64")]
-pub(crate) fn aarch64_schedule(frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame) {
-    if !A64S_RUNNING.load(core::sync::atomic::Ordering::Acquire) { return; }
+pub(crate) fn aarch64_schedule(
+    frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame,
+) {
+    if !A64S_RUNNING.load(core::sync::atomic::Ordering::Acquire) {
+        return;
+    }
     // Kernel threads only; EL0 frames belong to the user preemption path.
-    if frame.spsr & 0xf != 0x5 { return; }
+    if frame.spsr & 0xf != 0x5 {
+        return;
+    }
     let flags = a64s_lock();
     let cpu = crate::arch::current::cpu::current_cpu_index();
     if cpu >= A64S_MAX_CPUS {
@@ -2273,7 +2376,9 @@ pub(crate) fn aarch64_schedule(frame: &mut crate::arch::current::cpu::architectu
     }
     unsafe {
         let current = A64S_CPUS[cpu].current;
-        if (current as usize) < A64S_MAX_THREADS && A64S_THREADS[current as usize].state == A64sState::Running {
+        if (current as usize) < A64S_MAX_THREADS
+            && A64S_THREADS[current as usize].state == A64sState::Running
+        {
             A64S_THREADS[current as usize].context = *frame;
             A64S_THREADS[current as usize].state = A64sState::Runnable;
             let _ = A64S_CPUS[cpu].push(current);
@@ -2281,7 +2386,10 @@ pub(crate) fn aarch64_schedule(frame: &mut crate::arch::current::cpu::architectu
         let mut next = current;
         loop {
             match A64S_CPUS[cpu].pop() {
-                Some(id) if A64S_THREADS[id as usize].state == A64sState::Runnable => { next = id; break; }
+                Some(id) if A64S_THREADS[id as usize].state == A64sState::Runnable => {
+                    next = id;
+                    break;
+                }
                 Some(_) => continue,
                 None => break,
             }
@@ -2301,8 +2409,12 @@ pub(crate) fn aarch64_schedule(frame: &mut crate::arch::current::cpu::architectu
 
 /// SVC entry: retire the current thread and switch to the next runnable one.
 #[cfg(target_arch = "aarch64")]
-pub(crate) fn aarch64_thread_exit(frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame) {
-    if !A64S_RUNNING.load(core::sync::atomic::Ordering::Acquire) { return; }
+pub(crate) fn aarch64_thread_exit(
+    frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame,
+) {
+    if !A64S_RUNNING.load(core::sync::atomic::Ordering::Acquire) {
+        return;
+    }
     let flags = a64s_lock();
     let cpu = crate::arch::current::cpu::current_cpu_index();
     if cpu >= A64S_MAX_CPUS {
@@ -2322,7 +2434,10 @@ pub(crate) fn aarch64_thread_exit(frame: &mut crate::arch::current::cpu::archite
         let mut next = current;
         loop {
             match A64S_CPUS[cpu].pop() {
-                Some(id) if A64S_THREADS[id as usize].state == A64sState::Runnable => { next = id; break; }
+                Some(id) if A64S_THREADS[id as usize].state == A64sState::Runnable => {
+                    next = id;
+                    break;
+                }
                 Some(_) => continue,
                 None => break,
             }
@@ -2349,7 +2464,9 @@ unsafe extern "C" fn a64s_worker_a() -> ! {
     unsafe {
         core::arch::asm!("svc #0", in("x8") A64S_THREAD_EXIT, lateout("x0") _, options(nostack));
     }
-    loop { core::hint::spin_loop(); }
+    loop {
+        core::hint::spin_loop();
+    }
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -2360,7 +2477,9 @@ unsafe extern "C" fn a64s_worker_b() -> ! {
     unsafe {
         core::arch::asm!("svc #0", in("x8") A64S_THREAD_EXIT, lateout("x0") _, options(nostack));
     }
-    loop { core::hint::spin_loop(); }
+    loop {
+        core::hint::spin_loop();
+    }
 }
 
 /// Starts the two-CPU kernel-thread scheduler demo. Thread 0 is the BSP main
@@ -2389,6 +2508,8 @@ pub(crate) fn aarch64_start_smp_scheduler_demo() -> bool {
         A64S_THREADS[2].context = a64s_new_context(a64s_worker_a as usize as u64, stack_a);
         A64S_THREADS[3].state = A64sState::Runnable;
         A64S_THREADS[3].context = a64s_new_context(a64s_worker_b as usize as u64, stack_b);
+        A64S_THREADS[2].home_cpu = 0;
+        A64S_THREADS[3].home_cpu = 1;
         let _ = A64S_CPUS[0].push(2);
         let _ = A64S_CPUS[1].push(3);
     }
@@ -2418,6 +2539,171 @@ pub(crate) fn aarch64_smp_demo_results() -> (u64, u64, u64, u64) {
 #[cfg(target_arch = "aarch64")]
 pub(crate) fn aarch64_stop_smp_scheduler_demo() {
     A64S_RUNNING.store(false, core::sync::atomic::Ordering::Release);
+}
+
+// --- Blocking/wake (lifecycle suspend-resume prerequisite) ---------------
+
+#[cfg(target_arch = "aarch64")]
+static A64B_A: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+#[cfg(target_arch = "aarch64")]
+static A64B_B: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+#[cfg(target_arch = "aarch64")]
+static A64B_SUCCESS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+#[cfg(target_arch = "aarch64")]
+static A64B_A_DONE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+#[cfg(target_arch = "aarch64")]
+static A64B_B_DONE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Blocks the current kernel thread until `aarch64_wake_thread(token)` runs.
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_block_current(
+    frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame,
+    token: u64,
+) {
+    if !A64S_RUNNING.load(core::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    let flags = a64s_lock();
+    let cpu = crate::arch::current::cpu::current_cpu_index();
+    if cpu >= A64S_MAX_CPUS {
+        a64s_unlock(flags);
+        return;
+    }
+    unsafe {
+        let current = A64S_CPUS[cpu].current;
+        if (current as usize) < A64S_MAX_THREADS {
+            A64S_THREADS[current as usize].context = *frame;
+            A64S_THREADS[current as usize].state = A64sState::Blocked;
+            A64S_THREADS[current as usize].wake_token = token;
+        }
+        let mut next = current;
+        loop {
+            match A64S_CPUS[cpu].pop() {
+                Some(id) if A64S_THREADS[id as usize].state == A64sState::Runnable => { next = id; break; }
+                Some(_) => continue,
+                None => break,
+            }
+        }
+        if next != current {
+            A64S_THREADS[next as usize].state = A64sState::Running;
+            A64S_CPUS[cpu].current = next;
+            *frame = A64S_THREADS[next as usize].context;
+            A64S_THREADS[next as usize].switches += 1;
+            A64S_CPUS[cpu].switches += 1;
+        } else if (current as usize) < A64S_MAX_THREADS {
+            // Nothing else runnable: keep running rather than deadlock.
+            A64S_THREADS[current as usize].state = A64sState::Running;
+        }
+    }
+    a64s_unlock(flags);
+}
+
+/// Wakes the first thread blocked on `token`; returns true when one was woken.
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_wake_thread(token: u64) -> bool {
+    if !A64S_RUNNING.load(core::sync::atomic::Ordering::Acquire) {
+        return false;
+    }
+    let flags = a64s_lock();
+    let mut woke = false;
+    unsafe {
+        for id in 0..A64S_MAX_THREADS {
+            if A64S_THREADS[id].state == A64sState::Blocked && A64S_THREADS[id].wake_token == token
+            {
+                A64S_THREADS[id].state = A64sState::Runnable;
+                let cpu = A64S_THREADS[id].home_cpu as usize;
+                if cpu < A64S_MAX_CPUS && !A64S_CPUS[cpu].push(id as u32) {
+                    A64S_THREADS[id].state = A64sState::Blocked;
+                    break;
+                }
+                woke = true;
+                break;
+            }
+        }
+    }
+    a64s_unlock(flags);
+    woke
+}
+
+#[cfg(target_arch = "aarch64")]
+unsafe extern "C" fn a64b_worker_a() -> ! {
+    use core::sync::atomic::Ordering;
+    A64B_A.fetch_add(1, Ordering::Relaxed);
+    core::arch::asm!("svc #0", in("x8") A64S_THREAD_BLOCK, in("x1") 7u64, lateout("x0") _, options(nostack));
+    if A64B_B.load(Ordering::Relaxed) > 0 {
+        A64B_SUCCESS.store(true, Ordering::Release);
+    }
+    A64B_A.fetch_add(1, Ordering::Relaxed);
+    A64B_A_DONE.store(true, Ordering::Release);
+    core::arch::asm!("svc #0", in("x8") A64S_THREAD_EXIT, lateout("x0") _, options(nostack));
+    loop { core::hint::spin_loop(); }
+}
+
+#[cfg(target_arch = "aarch64")]
+unsafe extern "C" fn a64b_worker_b() -> ! {
+    use core::sync::atomic::Ordering;
+    A64B_B.fetch_add(1, Ordering::Relaxed);
+    core::arch::asm!("svc #0", in("x8") A64S_THREAD_WAKE, in("x1") 7u64, lateout("x0") _, options(nostack));
+    A64B_B_DONE.store(true, Ordering::Release);
+    core::arch::asm!("svc #0", in("x8") A64S_THREAD_EXIT, lateout("x0") _, options(nostack));
+    loop { core::hint::spin_loop(); }
+}
+
+/// Starts a BSP blocking/wake demo: worker A blocks, worker B runs and wakes
+/// it, and A only succeeds if it observes B's progress after resuming.
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_start_blocking_demo() -> bool {
+    use core::sync::atomic::Ordering;
+    let flags = a64s_lock();
+    unsafe {
+        A64S_THREADS = [A64S_FREE_THREAD; A64S_MAX_THREADS];
+        A64S_CPUS = [A64S_EMPTY_CPU; A64S_MAX_CPUS];
+        A64B_A.store(0, Ordering::Relaxed);
+        A64B_B.store(0, Ordering::Relaxed);
+        A64B_SUCCESS.store(false, Ordering::Relaxed);
+        A64B_A_DONE.store(false, Ordering::Relaxed);
+        A64B_B_DONE.store(false, Ordering::Relaxed);
+        A64S_THREADS[0].state = A64sState::Running;
+        A64S_CPUS[0].current = 0;
+        A64S_THREADS[1].state = A64sState::Running;
+        A64S_CPUS[1].current = 1;
+        let stack_a = core::ptr::addr_of!(A64S_STACK_A.0) as u64 + 16 * 1024;
+        let stack_b = core::ptr::addr_of!(A64S_STACK_B.0) as u64 + 16 * 1024;
+        A64S_THREADS[2] = A64sThread {
+            state: A64sState::Runnable,
+            context: a64s_new_context(a64b_worker_a as usize as u64, stack_a),
+            switches: 0,
+            home_cpu: 0,
+            wake_token: 0,
+        };
+        A64S_THREADS[3] = A64sThread {
+            state: A64sState::Runnable,
+            context: a64s_new_context(a64b_worker_b as usize as u64, stack_b),
+            switches: 0,
+            home_cpu: 0,
+            wake_token: 0,
+        };
+        let _ = A64S_CPUS[0].push(2);
+        let _ = A64S_CPUS[0].push(3);
+    }
+    A64S_RUNNING.store(true, core::sync::atomic::Ordering::Release);
+    a64s_unlock(flags);
+    true
+}
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_blocking_demo_finished() -> bool {
+    A64B_A_DONE.load(core::sync::atomic::Ordering::Acquire)
+        && A64B_B_DONE.load(core::sync::atomic::Ordering::Acquire)
+}
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_blocking_demo_results() -> (u64, u64, bool) {
+    (
+        A64B_A.load(core::sync::atomic::Ordering::Relaxed),
+        A64B_B.load(core::sync::atomic::Ordering::Relaxed),
+        A64B_SUCCESS.load(core::sync::atomic::Ordering::Acquire),
+    )
 }
 
 pub(crate) fn preempt_runtime(

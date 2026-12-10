@@ -405,6 +405,14 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
             crate::scheduler::aarch64_thread_exit(frame);
             return;
         }
+        crate::scheduler::A64S_THREAD_BLOCK => {
+            crate::scheduler::aarch64_block_current(frame, a1);
+            return;
+        }
+        crate::scheduler::A64S_THREAD_WAKE => {
+            frame.regs[0] = if crate::scheduler::aarch64_wake_thread(a1) { 1 } else { 0 };
+            return;
+        }
         SYS_OPENAT => syscall_openat(a1),
         SYS_READ => syscall_read(a0, a1, a2),
         SYS_CLOSE => syscall_close(a0),

@@ -84,6 +84,7 @@ check_log() {
   grep -q "a64-preempt: thread 1 done .*saw_other=1" "$log"
   grep -q "ginux: aarch64 user preempt OK" "$log"
   grep -q "ginux: aarch64 smp sched OK" "$log"
+  grep -q "ginux: aarch64 blocking switch OK" "$log"
   grep -q "ginux: aarch64 bring-up reached idle loop" "$log"
 }
 

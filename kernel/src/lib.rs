@@ -721,6 +721,31 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         serial_write("ginux: aarch64 smp sched unavailable\r\n");
     }
 
+    // Blocking/wake: worker A suspends, worker B runs and wakes it, and A
+    // must observe B's progress after resuming.
+    if scheduler::aarch64_start_blocking_demo() {
+        let mut finished = false;
+        for _ in 0..400_000_000u32 {
+            if scheduler::aarch64_blocking_demo_finished() {
+                finished = true;
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        let (a, b, observed) = scheduler::aarch64_blocking_demo_results();
+        scheduler::aarch64_stop_smp_scheduler_demo();
+        serial_write("ginux: aarch64 blocking a=");
+        serial_write_u64(a);
+        serial_write(" b=");
+        serial_write_u64(b);
+        serial_write("\r\n");
+        if finished && a >= 2 && b >= 1 && observed {
+            serial_write("ginux: aarch64 blocking switch OK\r\n");
+        } else {
+            serial_write("ginux: aarch64 blocking switch FAIL\r\n");
+        }
+    }
+
     // PCIe MSI-X: a real device interrupt must arrive as an ITS-translated LPI.
     if arch::current::gic::version() == 3 {
         let _ = arch::current::pci::virtio_pci_msix_smoke();
