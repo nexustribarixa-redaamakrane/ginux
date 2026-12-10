@@ -18,6 +18,8 @@ const NATIVE_HOST_INSPECT_OPERATION: u64 = 32;
 const NATIVE_DOMAIN_CONTROL_OPERATION: u64 = 33;
 const NATIVE_DOMAIN_SPAWN_TOOL: u64 = 17;
 const NATIVE_DOMAIN_SPAWN_TOOL_QUERY: u64 = 18;
+const NATIVE_DOMAIN_HOST_SHUTDOWN: u64 = 4;
+const NATIVE_DOMAIN_HOST_REBOOT: u64 = 16;
 const SPAWN_BLOCK_TOKEN: u64 = 0x5350_4157; // "SPAW"
 
 static CONSOLE_CAPABILITY: AtomicU64 = AtomicU64::new(0);
@@ -264,6 +266,8 @@ fn domain_control(capability: u64, operation: u64) -> u64 {
     }
     match operation {
         NATIVE_DOMAIN_SPAWN_TOOL_QUERY => super::tool_spawn_result() as u64,
+        NATIVE_DOMAIN_HOST_SHUTDOWN => crate::arch::current::psci::system_off(),
+        NATIVE_DOMAIN_HOST_REBOOT => crate::arch::current::psci::system_reset(),
         _ => NATIVE_CALL_FAILED,
     }
 }

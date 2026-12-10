@@ -942,7 +942,42 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         let _ = arch::current::pci::virtio_pci_msix_smoke();
     }
 
-serial_write("ginux: aarch64 bring-up reached idle loop\r\n");
+    serial_write("ginux: aarch64 bring-up reached idle loop\r\n");
+
+    // Host power control: the final native tool requests shutdown, which
+    // must power the machine off through PSCI.
+    {
+        static mut POWER_ELF: [u8; 128 * 1024] = [0; 128 * 1024];
+        let length = unsafe {
+            arch::current::pci::load_file_from_fat_disk(
+                b"POWER   ELF",
+                &mut *core::ptr::addr_of_mut!(POWER_ELF),
+            )
+        };
+        match length {
+            Some(length) => {
+                let elf = unsafe {
+                    core::slice::from_raw_parts(core::ptr::addr_of!(POWER_ELF) as *const u8, length)
+                };
+                match arch::current::cpu::user_elf::load(elf, &[b"power"], &[b"GINUX=1"]) {
+                    Some(image) => {
+                        arch::current::cpu::linux_syscall::reset_user_memory();
+                        arch::current::cpu::native::reset();
+                        arch::current::cpu::native::set_console_capability(1);
+                        arch::current::cpu::native::set_host_manage_capability(2);
+                        unsafe { arch::current::paging::set_user_block(1, true); }
+                        let ret = arch::current::cpu::architecture::enter_el0_test(image.entry, image.stack);
+                        unsafe { arch::current::paging::set_user_block(1, false); }
+                        serial_write("ginux: aarch64 power exit=");
+                        serial_write_u64(ret);
+                        serial_write("\r\n");
+                    }
+                    None => serial_write("ginux: aarch64 power load FAIL\r\n"),
+                }
+            }
+            None => serial_write("ginux: aarch64 power disk load FAIL\r\n"),
+        }
+    }
     loop {
         core::hint::spin_loop();
     }

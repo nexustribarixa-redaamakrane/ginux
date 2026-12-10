@@ -93,6 +93,11 @@ check_log() {
   grep -q "ginux: aarch64 smp sched OK" "$log"
   grep -q "ginux: aarch64 blocking switch OK" "$log"
   grep -q "ginux: aarch64 bring-up reached idle loop" "$log"
+  grep -q "a64-power: requesting shutdown" "$log"
+  if grep -q "a64-power: shutdown returned" "$log"; then
+    echo "aarch64 smoke gicv${gicver}: host shutdown returned" >&2
+    return 1
+  fi
 }
 
 DISK="$BUILD_DIR/test-disk.img"
@@ -110,6 +115,7 @@ cp "$ROOT/tests/aarch64/userspace/abi.elf" "$ELF_DIR/ABI.ELF"
 cp "$ROOT/tests/aarch64/userspace/native-echo.elf" "$ELF_DIR/NATIVE.ELF"
 cp "$ROOT/tests/aarch64/userspace/native-spawn.elf" "$ELF_DIR/SPAWN.ELF"
 cp "$ROOT/tests/aarch64/userspace/native-ioctl.elf" "$ELF_DIR/IOCTL.ELF"
+cp "$ROOT/tests/aarch64/userspace/native-power.elf" "$ELF_DIR/POWER.ELF"
 cp "$ROOT/tests/aarch64/userspace/echo.elf" "$ELF_DIR/ECHO.ELF"
 printf 'HELLO FROM FAT\r\n' > "$ELF_DIR/HELLO.TXT"
 
