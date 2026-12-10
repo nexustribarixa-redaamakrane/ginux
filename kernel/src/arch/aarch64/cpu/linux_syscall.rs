@@ -18,6 +18,7 @@ static RANDOM_STATE: AtomicU64 = AtomicU64::new(0);
 const SYS_OPENAT: u64 = 56;
 const SYS_CLOSE: u64 = 57;
 const SYS_READ: u64 = 63;
+const SYS_IOCTL: u64 = 29;
 const SYS_WRITE: u64 = 64;
 const SYS_EXIT: u64 = 93;
 const SYS_EXIT_GROUP: u64 = 94;
@@ -426,6 +427,12 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
         crate::scheduler::A64S_THREAD_WAKE => {
             frame.regs[0] = if crate::scheduler::aarch64_wake_thread(a1) { 1 } else { 0 };
             return;
+        }
+        SYS_IOCTL if a1 == ginux_native_abi::GINUX_CONTROL_IOCTL => {
+            match crate::arch::current::cpu::native::dispatch_ioctl(frame, a0, a2) {
+                Some(value) => value,
+                None => return,
+            }
         }
         SYS_OPENAT => syscall_openat(a1),
         SYS_READ => syscall_read(a0, a1, a2),

@@ -127,6 +127,68 @@ fn stage_spawn(frame: &mut ExceptionFrame, capability: u64, address: u64) -> boo
     true
 }
 
+/// Maps a Linux control descriptor to its capability handle.
+pub(crate) fn capability_for_descriptor(descriptor: u64) -> Option<u64> {
+    match descriptor {
+        1 | 2 => {
+            let capability = CONSOLE_CAPABILITY.load(Ordering::Acquire);
+            (capability != 0).then_some(capability)
+        }
+        3 => {
+            let capability = HOST_MANAGE_CAPABILITY.load(Ordering::Acquire);
+            (capability != 0).then_some(capability)
+        }
+        _ => None,
+    }
+}
+
+/// Bridges `ioctl(/dev/ginuxctl, GINUX_CONTROL_IOCTL, request)` to the native
+/// operations. Returns `None` when the caller was suspended and its frame
+/// already holds the resumed context.
+pub(crate) fn dispatch_ioctl(
+    frame: &mut ExceptionFrame,
+    descriptor: u64,
+    request_address: u64,
+) -> Option<u64> {
+    let capability = capability_for_descriptor(descriptor)?;
+    if request_address == 0 {
+        return Some(NATIVE_CALL_FAILED);
+    }
+    let mut request = [0u8; ginux_native_abi::GINUX_CONTROL_IOCTL_SIZE as usize];
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            request_address as *const u8,
+            request.as_mut_ptr(),
+            request.len(),
+        );
+    }
+    if u32::from_ne_bytes(request[0..4].try_into().unwrap())
+        != ginux_native_abi::GINUX_CONTROL_IOCTL_SIZE
+        || u16::from_ne_bytes(request[4..6].try_into().unwrap())
+            != ginux_native_abi::GINUX_CONTROL_IOCTL_VERSION
+        || request[6..8] != [0, 0]
+    {
+        return Some(NATIVE_CALL_FAILED);
+    }
+    let operation = u64::from_ne_bytes(request[8..16].try_into().unwrap());
+    let first = u64::from_ne_bytes(request[16..24].try_into().unwrap());
+    let second = u64::from_ne_bytes(request[24..32].try_into().unwrap());
+    match operation {
+        NATIVE_CONTROL_DISCOVERY_OPERATION => Some(crate::control_abi::DISCOVERY_WORD),
+        NATIVE_CONTROL_DESCRIPTOR_OPERATION => Some(write_descriptor(first, second)),
+        NATIVE_CONSOLE_WRITE_OPERATION => Some(console_write(capability, first, second)),
+        NATIVE_DOMAIN_CONTROL_OPERATION if first == NATIVE_DOMAIN_SPAWN_TOOL => {
+            if stage_spawn(frame, capability, second) {
+                None
+            } else {
+                Some(NATIVE_CALL_FAILED)
+            }
+        }
+        NATIVE_DOMAIN_CONTROL_OPERATION => Some(domain_control(capability, first)),
+        _ => Some(NATIVE_CALL_FAILED),
+    }
+}
+
 fn domain_control(capability: u64, operation: u64) -> u64 {
     if capability == 0 || capability != HOST_MANAGE_CAPABILITY.load(Ordering::Acquire) {
         return NATIVE_CALL_FAILED;

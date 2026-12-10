@@ -665,6 +665,40 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         }
     }
 
+    // Linux-ABI ioctl bridge: /dev/ginuxctl reaches the native control ABI.
+    {
+        static mut IOCTL_ELF: [u8; 128 * 1024] = [0; 128 * 1024];
+        let length = unsafe {
+            arch::current::pci::load_file_from_fat_disk(
+                b"IOCTL   ELF",
+                &mut *core::ptr::addr_of_mut!(IOCTL_ELF),
+            )
+        };
+        match length {
+            Some(length) => {
+                let elf = unsafe {
+                    core::slice::from_raw_parts(core::ptr::addr_of!(IOCTL_ELF) as *const u8, length)
+                };
+                match arch::current::cpu::user_elf::load(elf, &[b"ioctl"], &[b"GINUX=1"]) {
+                    Some(image) => {
+                        arch::current::cpu::linux_syscall::reset_user_memory();
+                        arch::current::cpu::native::reset();
+                        arch::current::cpu::native::set_console_capability(1);
+                        arch::current::cpu::native::set_host_manage_capability(2);
+                        unsafe { arch::current::paging::set_user_block(1, true); }
+                        let ret = arch::current::cpu::architecture::enter_el0_test(image.entry, image.stack);
+                        unsafe { arch::current::paging::set_user_block(1, false); }
+                        serial_write("ginux: aarch64 ioctl exit=");
+                        serial_write_u64(ret);
+                        serial_write("\r\n");
+                    }
+                    None => serial_write("ginux: aarch64 ioctl load FAIL\r\n"),
+                }
+            }
+            None => serial_write("ginux: aarch64 ioctl disk load FAIL\r\n"),
+        }
+    }
+
     // Managed spawn: the parent suspends on SPAWN_TOOL, a kernel loop thread
     // runs the child at EL0, completes the request, and resumes the parent.
     {
