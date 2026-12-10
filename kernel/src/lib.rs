@@ -250,6 +250,87 @@ pub unsafe extern "C" fn kernel_entry(boot_info: *const BootInfo) -> ! {
     ginux_kernel_stack_entry(boot_info)
 }
 
+/// Managed-loop thread for the AArch64 spawn demo: services one staged
+/// SPAWN_TOOL request by running the child at EL0, completes it, and wakes the
+/// suspended parent before exiting.
+#[cfg(target_arch = "aarch64")]
+unsafe extern "C" fn spawn_loop_entry() -> ! {
+    let mut path = [0u8; 255];
+    let mut path_size = 0usize;
+    let mut text = [0u8; ginux_native_abi::NATIVE_TOOL_MAX_TEXT_SIZE];
+    let mut text_size = 0usize;
+    for _ in 0..400_000_000u32 {
+        if let Some((staged_path, staged_path_size, staged_text, staged_text_size)) =
+            arch::current::cpu::take_tool_spawn_request()
+        {
+            path = staged_path;
+            path_size = staged_path_size;
+            text = staged_text;
+            text_size = staged_text_size;
+            break;
+        }
+        core::hint::spin_loop();
+    }
+    let succeeded = if path_size != 0 {
+        run_spawn_child(&path[..path_size], &text[..text_size])
+    } else {
+        false
+    };
+    arch::current::cpu::complete_tool_spawn(succeeded);
+    scheduler::aarch64_wake_thread(0x5350_4157);
+    core::arch::asm!("svc #0", in("x8") scheduler::A64S_THREAD_EXIT,
+                     lateout("x0") _, options(nostack));
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+/// Loads and runs the requested measured-root tool at EL0. The bring-up root
+/// currently exposes `native/base-echo` as `ECHO.ELF` on the FAT disk.
+#[cfg(target_arch = "aarch64")]
+fn run_spawn_child(path: &[u8], text: &[u8]) -> bool {
+    if path != b"native/base-echo" {
+        return false;
+    }
+    static mut CHILD_ELF: [u8; 128 * 1024] = [0; 128 * 1024];
+    let length = unsafe {
+        arch::current::pci::load_file_from_fat_disk(
+            b"ECHO    ELF",
+            &mut *core::ptr::addr_of_mut!(CHILD_ELF),
+        )
+    };
+    let Some(length) = length else {
+        return false;
+    };
+    let elf = unsafe {
+        core::slice::from_raw_parts(core::ptr::addr_of!(CHILD_ELF) as *const u8, length)
+    };
+    let Some(entry) = arch::current::cpu::user_elf::load_segments(elf) else {
+        return false;
+    };
+    let stack = arch::current::cpu::user_elf::build_startup_stack(
+        &[b"child"],
+        &[b"GINUX=1"],
+        0x6fff_0000,
+    )
+    .unwrap_or(0);
+    if stack == 0 {
+        return false;
+    }
+    let record = ginux_native_abi::NativeToolBootV0::new(1, text);
+    let record_address = 0x6ff0_0000u64;
+    unsafe {
+        core::ptr::write_unaligned(
+            record_address as *mut ginux_native_abi::NativeToolBootV0,
+            record,
+        );
+    }
+    let saved = arch::current::cpu::linux_syscall::test_return_state();
+    let status = arch::current::cpu::architecture::enter_el0_native(entry, stack, record_address);
+    arch::current::cpu::linux_syscall::restore_test_return(saved.0, saved.1);
+    status == 0
+}
+
 #[cfg(target_arch = "aarch64")]
 unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
     // Make early serial diagnostics (including exception reports) visible.
@@ -584,27 +665,103 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         }
     }
 
+    // Managed spawn: the parent suspends on SPAWN_TOOL, a kernel loop thread
+    // runs the child at EL0, completes the request, and resumes the parent.
+    {
+        static mut SPAWN_ELF: [u8; 128 * 1024] = [0; 128 * 1024];
+        static mut SPAWN_LOOP_STACK: [u8; 16 * 1024] = [0; 16 * 1024];
+        let length = unsafe {
+            arch::current::pci::load_file_from_fat_disk(
+                b"SPAWN   ELF",
+                &mut *core::ptr::addr_of_mut!(SPAWN_ELF),
+            )
+        };
+        match length {
+            Some(length) => {
+                let elf = unsafe {
+                    core::slice::from_raw_parts(core::ptr::addr_of!(SPAWN_ELF) as *const u8, length)
+                };
+                if let Some(entry) = arch::current::cpu::user_elf::load_segments(elf) {
+                    let stack = arch::current::cpu::user_elf::build_startup_stack(
+                        &[b"parent"],
+                        &[b"GINUX=1"],
+                        0x6a00_0000,
+                    )
+                    .unwrap_or(0);
+                    if stack != 0 {
+                        let record =
+                            ginux_native_abi::NativeToolBootV0::new_with_root(1, 2, b"");
+                        let record_address = 0x69f0_0000u64;
+                        unsafe {
+                            core::ptr::write_unaligned(
+                                record_address as *mut ginux_native_abi::NativeToolBootV0,
+                                record,
+                            );
+                        }
+                        arch::current::cpu::native::reset();
+                        arch::current::cpu::native::set_console_capability(1);
+                        arch::current::cpu::native::set_host_manage_capability(2);
+                        let loop_stack =
+                            unsafe { core::ptr::addr_of!(SPAWN_LOOP_STACK) as u64 + 16 * 1024 };
+                        if scheduler::aarch64_start_spawn_demo(
+                            spawn_loop_entry as usize as u64,
+                            loop_stack,
+                        ) {
+                            unsafe { arch::current::paging::set_user_block(1, true); }
+                            let status = arch::current::cpu::architecture::enter_el0_native(
+                                entry,
+                                stack,
+                                record_address,
+                            );
+                            unsafe { arch::current::paging::set_user_block(1, false); }
+                            scheduler::aarch64_stop_smp_scheduler_demo();
+                            serial_write("ginux: aarch64 spawn parent exit=");
+                            serial_write_u64(status);
+                            serial_write("\r\n");
+                            if status == 0 {
+                                serial_write("ginux: aarch64 spawn demo OK\r\n");
+                            } else {
+                                serial_write("ginux: aarch64 spawn demo FAIL\r\n");
+                            }
+                        }
+                    }
+                }
+            }
+            None => serial_write("ginux: aarch64 spawn disk load FAIL\r\n"),
+        }
+    }
+
     // AArch64 timer-IRQ-driven preemptive kernel run-queue demo (BSP, 3 threads).
     scheduler::aarch64_start_preempt_demo();
     let mut ok = false;
     for _ in 0..80_000_000u32 {
-        unsafe { core::arch::asm!("msr daifset, #2", options(nostack, preserves_flags)); }
+        unsafe {
+            core::arch::asm!("msr daifset, #2", options(nostack, preserves_flags));
+        }
         let (t0, t1, t2) = scheduler::aarch64_preempt_ticks3();
         let w1 = scheduler::aarch64_thread1_work();
         let w2 = scheduler::aarch64_thread2_work();
         if t0 >= 2 && t1 >= 2 && t2 >= 2 && w1 > 0 && w2 > 0 {
             scheduler::aarch64_stop_preempt_demo();
-            unsafe { core::arch::asm!("msr daifclr, #2", options(nostack, preserves_flags)); }
+            unsafe {
+                core::arch::asm!("msr daifclr, #2", options(nostack, preserves_flags));
+            }
             ok = true;
             break;
         }
-        unsafe { core::arch::asm!("msr daifclr, #2", options(nostack, preserves_flags)); }
+        unsafe {
+            core::arch::asm!("msr daifclr, #2", options(nostack, preserves_flags));
+        }
         core::hint::spin_loop();
     }
     if !ok {
-        unsafe { core::arch::asm!("msr daifset, #2", options(nostack, preserves_flags)); }
+        unsafe {
+            core::arch::asm!("msr daifset, #2", options(nostack, preserves_flags));
+        }
         scheduler::aarch64_stop_preempt_demo();
-        unsafe { core::arch::asm!("msr daifclr, #2", options(nostack, preserves_flags)); }
+        unsafe {
+            core::arch::asm!("msr daifclr, #2", options(nostack, preserves_flags));
+        }
     }
     let (t0, t1, t2) = scheduler::aarch64_preempt_ticks3();
     let w1 = scheduler::aarch64_thread1_work();

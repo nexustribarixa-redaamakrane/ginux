@@ -14,17 +14,27 @@ const NATIVE_SERVICE_EXIT_OPERATION: u64 = 2;
 const NATIVE_CONSOLE_WRITE_OPERATION: u64 = 9;
 const NATIVE_CONTROL_DESCRIPTOR_OPERATION: u64 = 10;
 const NATIVE_CONTROL_DISCOVERY_OPERATION: u64 = 0;
+const NATIVE_DOMAIN_CONTROL_OPERATION: u64 = 33;
+const NATIVE_DOMAIN_SPAWN_TOOL: u64 = 17;
+const NATIVE_DOMAIN_SPAWN_TOOL_QUERY: u64 = 18;
+const SPAWN_BLOCK_TOKEN: u64 = 0x5350_4157; // "SPAW"
 
 static CONSOLE_CAPABILITY: AtomicU64 = AtomicU64::new(0);
+static HOST_MANAGE_CAPABILITY: AtomicU64 = AtomicU64::new(0);
 static EXIT_STATUS: AtomicU64 = AtomicU64::new(u64::MAX);
 
 pub(crate) fn reset() {
     CONSOLE_CAPABILITY.store(0, Ordering::Release);
+    HOST_MANAGE_CAPABILITY.store(0, Ordering::Release);
     EXIT_STATUS.store(u64::MAX, Ordering::Release);
 }
 
 pub(crate) fn set_console_capability(handle: u64) {
     CONSOLE_CAPABILITY.store(handle, Ordering::Release);
+}
+
+pub(crate) fn set_host_manage_capability(handle: u64) {
+    HOST_MANAGE_CAPABILITY.store(handle, Ordering::Release);
 }
 
 pub(crate) fn take_exit_status() -> Option<u64> {
@@ -68,6 +78,65 @@ fn write_descriptor(address: u64, length: u64) -> u64 {
     ginux_native_abi::NATIVE_CONTROL_DESCRIPTOR_SIZE as u64
 }
 
+/// Copies a `NativeSpawnToolRequestV0` from the caller, stages it, and
+/// suspends the caller until the managed loop completes the tool.
+fn stage_spawn(frame: &mut ExceptionFrame, capability: u64, address: u64) -> bool {
+    if capability == 0
+        || capability != HOST_MANAGE_CAPABILITY.load(Ordering::Acquire)
+        || address == 0
+    {
+        return false;
+    }
+    let mut request = [0u8; ginux_native_abi::NATIVE_SPAWN_TOOL_REQUEST_SIZE as usize];
+    unsafe {
+        core::ptr::copy_nonoverlapping(address as *const u8, request.as_mut_ptr(), request.len());
+    }
+    if u32::from_le_bytes(request[0..4].try_into().unwrap())
+        != ginux_native_abi::NATIVE_SPAWN_TOOL_REQUEST_SIZE
+        || u16::from_le_bytes(request[4..6].try_into().unwrap())
+            != ginux_native_abi::NATIVE_SPAWN_TOOL_REQUEST_VERSION
+        || request[6..8] != [0, 0]
+    {
+        return false;
+    }
+    let word = |offset: usize| u64::from_le_bytes(request[offset..offset + 8].try_into().unwrap());
+    let (path_address, path_size, text_address, text_size) =
+        (word(8), word(16), word(24), word(32));
+    let (Ok(path_size), Ok(text_size)) = (usize::try_from(path_size), usize::try_from(text_size))
+    else {
+        return false;
+    };
+    if path_size == 0 || path_size > 255 || text_size > ginux_native_abi::NATIVE_TOOL_MAX_TEXT_SIZE
+    {
+        return false;
+    }
+    let mut path = [0u8; 255];
+    let mut text = [0u8; ginux_native_abi::NATIVE_TOOL_MAX_TEXT_SIZE];
+    unsafe {
+        core::ptr::copy_nonoverlapping(path_address as *const u8, path.as_mut_ptr(), path_size);
+        if text_size != 0 {
+            core::ptr::copy_nonoverlapping(text_address as *const u8, text.as_mut_ptr(), text_size);
+        }
+    }
+    if !super::stage_tool_spawn_request(&path[..path_size], &text[..text_size]) {
+        return false;
+    }
+    // The suspended caller resumes from the block with x0 = 0.
+    frame.regs[0] = 0;
+    crate::scheduler::aarch64_block_current(frame, SPAWN_BLOCK_TOKEN);
+    true
+}
+
+fn domain_control(capability: u64, operation: u64) -> u64 {
+    if capability == 0 || capability != HOST_MANAGE_CAPABILITY.load(Ordering::Acquire) {
+        return NATIVE_CALL_FAILED;
+    }
+    match operation {
+        NATIVE_DOMAIN_SPAWN_TOOL_QUERY => super::tool_spawn_result() as u64,
+        _ => NATIVE_CALL_FAILED,
+    }
+}
+
 pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
     let operation = frame.regs[8];
     let capability = frame.regs[0];
@@ -77,6 +146,13 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
         NATIVE_CONTROL_DISCOVERY_OPERATION => crate::control_abi::DISCOVERY_WORD,
         NATIVE_CONSOLE_WRITE_OPERATION => console_write(capability, first, second),
         NATIVE_CONTROL_DESCRIPTOR_OPERATION => write_descriptor(first, second),
+        NATIVE_DOMAIN_CONTROL_OPERATION if first == NATIVE_DOMAIN_SPAWN_TOOL => {
+            if !stage_spawn(frame, capability, second) {
+                frame.regs[0] = NATIVE_CALL_FAILED;
+            }
+            return;
+        }
+        NATIVE_DOMAIN_CONTROL_OPERATION => domain_control(capability, first),
         NATIVE_SERVICE_EXIT_OPERATION => {
             EXIT_STATUS.store(first, Ordering::Release);
             if super::linux_syscall::return_to_kernel(frame, first) {

@@ -354,6 +354,20 @@ fn syscall_mmap(address: u64, length: u64, _prot: u64, flags: u64, fd: u64, _off
     }
 }
 
+/// Snapshots the pending EL0-to-kernel return target (used when the kernel
+/// runs a nested tool and must preserve the outer caller's continuation).
+pub(crate) fn test_return_state() -> (u64, u64) {
+    (
+        TEST_RETURN_ELR.load(Ordering::Acquire),
+        TEST_RETURN_SP.load(Ordering::Acquire),
+    )
+}
+
+pub(crate) fn restore_test_return(elr: u64, sp: u64) {
+    TEST_RETURN_SP.store(sp, Ordering::Release);
+    TEST_RETURN_ELR.store(elr, Ordering::Release);
+}
+
 /// Returns from EL0 to the kernel test/runner continuation, if one is set.
 pub(crate) fn return_to_kernel(frame: &mut ExceptionFrame, status: u64) -> bool {
     let ret_elr = TEST_RETURN_ELR.load(Ordering::Acquire);

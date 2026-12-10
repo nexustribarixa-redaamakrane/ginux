@@ -77,6 +77,9 @@ check_log() {
   grep -q "ginux: aarch64 abi exit=0" "$log"
   grep -q "native-echo: native hello" "$log"
   grep -q "ginux: aarch64 native exit=0" "$log"
+  grep -q "child spawned" "$log"
+  grep -q "a64-spawn: outcome=1" "$log"
+  grep -q "ginux: aarch64 spawn demo OK" "$log"
   grep -q "ginux: aarch64 spawn slots OK" "$log"
   grep -q "ginux: aarch64 user root isolation OK" "$log"
   grep -q "ginux: aarch64 preempt switch OK" "$log"
@@ -101,6 +104,8 @@ cp "$ROOT/tests/aarch64/userspace/hello.elf" "$ESP_DIR/TEST.ELF"
 cp "$ROOT/tests/aarch64/userspace/preempt.elf" "$ELF_DIR/PREEMPT.ELF"
 cp "$ROOT/tests/aarch64/userspace/abi.elf" "$ELF_DIR/ABI.ELF"
 cp "$ROOT/tests/aarch64/userspace/native-echo.elf" "$ELF_DIR/NATIVE.ELF"
+cp "$ROOT/tests/aarch64/userspace/native-spawn.elf" "$ELF_DIR/SPAWN.ELF"
+cp "$ROOT/tests/aarch64/userspace/echo.elf" "$ELF_DIR/ECHO.ELF"
 printf 'HELLO FROM FAT\r\n' > "$ELF_DIR/HELLO.TXT"
 
 run_case() {
