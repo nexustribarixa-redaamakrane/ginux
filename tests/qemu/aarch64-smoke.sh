@@ -79,6 +79,8 @@ check_log() {
   grep -q "ginux: aarch64 native exit=0" "$log"
   grep -q "child spawned" "$log"
   grep -q "a64-spawn: outcome=1" "$log"
+  grep -q "ginux: aarch64 memory map initialized" "$log"
+  grep -q "ginux: aarch64 measured root verified=1 published=1" "$log"
   grep -q "ginux: aarch64 spawn demo OK" "$log"
   grep -q "a64-ioctl: discovery=4" "$log"
   grep -q "a64-ioctl: descriptor=16 version=4" "$log"

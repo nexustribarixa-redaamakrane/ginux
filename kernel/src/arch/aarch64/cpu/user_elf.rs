@@ -146,6 +146,54 @@ pub(crate) fn load_segments(image: &[u8]) -> Option<u64> {
     Some(entry)
 }
 
+#[repr(C, align(4096))]
+struct ToolImage([u8; 256 * 1024]);
+static mut TOOL_IMAGE: ToolImage = ToolImage([0; 256 * 1024]);
+
+/// Loads a measured-root native tool for execution at its `0x200000` link
+/// address in a private root. Returns `(root, entry)`.
+pub(crate) fn load_measured_tool(image: &[u8]) -> Option<(u64, u64)> {
+    const TOOL_LINK: u64 = 0x0020_0000;
+    if image.get(0..4)? != b"\x7fELF" || image[4] != ELFCLASS64 || image[5] != ELFDATA2LSB {
+        return None;
+    }
+    if read_u16(image, 16)? != ET_EXEC || read_u16(image, 18)? != EM_AARCH64 {
+        return None;
+    }
+    let entry = read_u64(image, 24)?;
+    let phoff = read_u64(image, 32)? as usize;
+    let phentsize = read_u16(image, 54)? as usize;
+    let phnum = read_u16(image, 56)? as usize;
+    if entry < TOOL_LINK || entry >= TOOL_LINK + 0x20_0000 || phnum == 0 || phnum > 16 || phentsize < 56 {
+        return None;
+    }
+    let buffer = unsafe { core::ptr::addr_of_mut!(TOOL_IMAGE.0) as *mut u8 };
+    let capacity = 256 * 1024;
+    unsafe { core::ptr::write_bytes(buffer, 0, capacity); }
+    for index in 0..phnum {
+        let header = phoff.checked_add(index.checked_mul(phentsize)?)?;
+        if read_u32(image, header)? != PT_LOAD {
+            continue;
+        }
+        let offset = read_u64(image, header + 8)? as usize;
+        let vaddr = read_u64(image, header + 16)?;
+        let filesz = read_u64(image, header + 32)? as usize;
+        let memsz = read_u64(image, header + 40)? as usize;
+        if filesz > memsz || vaddr < TOOL_LINK {
+            return None;
+        }
+        let start = usize::try_from(vaddr - TOOL_LINK).ok()?;
+        if start.checked_add(memsz)? > capacity || offset.checked_add(filesz)? > image.len() {
+            return None;
+        }
+        unsafe {
+            core::ptr::copy_nonoverlapping(image.as_ptr().add(offset), buffer.add(start), filesz);
+        }
+    }
+    let root = unsafe { crate::arch::current::paging::map_measured_tool(buffer as u64, capacity) }?;
+    Some((root, entry))
+}
+
 /// Builds the Linux AArch64 startup stack below `top` and returns the
 /// initial SP.
 pub(crate) fn build_startup_stack(argv: &[&[u8]], envp: &[&[u8]], top: u64) -> Option<u64> {

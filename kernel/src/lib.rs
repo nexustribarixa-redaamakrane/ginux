@@ -289,46 +289,34 @@ unsafe extern "C" fn spawn_loop_entry() -> ! {
 /// currently exposes `native/base-echo` as `ECHO.ELF` on the FAT disk.
 #[cfg(target_arch = "aarch64")]
 fn run_spawn_child(path: &[u8], text: &[u8]) -> bool {
-    if path != b"native/base-echo" {
-        return false;
-    }
-    static mut CHILD_ELF: [u8; 128 * 1024] = [0; 128 * 1024];
-    let length = unsafe {
-        arch::current::pci::load_file_from_fat_disk(
-            b"ECHO    ELF",
-            &mut *core::ptr::addr_of_mut!(CHILD_ELF),
-        )
-    };
-    let Some(length) = length else {
+    let Some(node) = crate::initramfs::published_regular_file_node(path) else {
         return false;
     };
-    let elf = unsafe {
-        core::slice::from_raw_parts(core::ptr::addr_of!(CHILD_ELF) as *const u8, length)
-    };
-    let Some(entry) = arch::current::cpu::user_elf::load_segments(elf) else {
+    let Some(image) = crate::initramfs::published_file_by_node(node) else {
         return false;
     };
-    let stack = arch::current::cpu::user_elf::build_startup_stack(
-        &[b"child"],
-        &[b"GINUX=1"],
-        0x6fff_0000,
-    )
-    .unwrap_or(0);
-    if stack == 0 {
+    let Some((root, entry)) = arch::current::cpu::user_elf::load_measured_tool(image) else {
         return false;
-    }
-    let record = ginux_native_abi::NativeToolBootV0::new(1, text);
+    };
+    let stack = 0x6fff_0000u64;
     let record_address = 0x6ff0_0000u64;
+    let record = ginux_native_abi::NativeToolBootV0::new(1, text);
     unsafe {
         core::ptr::write_unaligned(
             record_address as *mut ginux_native_abi::NativeToolBootV0,
             record,
         );
     }
+    if !arch::current::paging::activate_user_root(root) {
+        crate::serial_write("ginux: spawn root activate FAIL\r\n");
+        return false;
+    }
     let saved = arch::current::cpu::linux_syscall::test_return_state();
     let status = arch::current::cpu::architecture::enter_el0_native(entry, stack, record_address);
     arch::current::cpu::linux_syscall::restore_test_return(saved.0, saved.1);
-    status == 0
+    let restored =
+        arch::current::paging::activate_user_root(arch::current::paging::kernel_root_address());
+    status == 0 && restored
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -389,6 +377,27 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         }
     } else {
         serial_write("ginux: aarch64 W^X image unavailable\r\n");
+    }
+    if memory::initialize(
+        boot_info,
+        arch::current::paging::INITIAL_IDENTITY_LIMIT as u64,
+    ) {
+        serial_write("ginux: aarch64 memory map initialized\r\n");
+    } else {
+        serial_write("ginux: aarch64 memory map FAIL\r\n");
+    }
+    if !boot_info.root_image.is_null() && boot_info.root_image_size != 0 {
+        let root =
+            unsafe { core::slice::from_raw_parts(boot_info.root_image, boot_info.root_image_size) };
+        let verified = crate::initramfs::verify_pinned_image(root);
+        let published = verified && crate::initramfs::publish_read_only_root(root);
+        serial_write("ginux: aarch64 measured root verified=");
+        serial_write_u64(if verified { 1 } else { 0 });
+        serial_write(" published=");
+        serial_write_u64(if published { 1 } else { 0 });
+        serial_write("\r\n");
+    } else {
+        serial_write("ginux: aarch64 measured root absent\r\n");
     }
 
     if arch::current::gic::init() {
