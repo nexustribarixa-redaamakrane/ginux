@@ -1,5 +1,36 @@
 #![no_std]
 
+pub mod arch;
+
+/// Defines the tool entry stub for the current architecture. The boot record
+/// arrives in `rbx` (x86_64) or `x19` (AArch64) and is forwarded as the first
+/// C argument.
+#[macro_export]
+macro_rules! native_tool_entry {
+    ($main:path) => {
+        #[cfg(target_arch = "x86_64")]
+        core::arch::global_asm!(
+            ".text",
+            ".global _start",
+            "_start:",
+            "mov rdi, rbx",
+            "call {main}",
+            "int3",
+            main = sym $main,
+        );
+        #[cfg(target_arch = "aarch64")]
+        core::arch::global_asm!(
+            ".section .text._start",
+            ".global _start",
+            "_start:",
+            "mov x0, x19",
+            "bl {main}",
+            "brk #0",
+            main = sym $main,
+        );
+    };
+}
+
 pub const NATIVE_SERVICE_BOOT_MAGIC: u64 = 0x3042_5358_554e_4947;
 pub const NATIVE_SERVICE_BOOT_VERSION: u16 = 0;
 pub const NATIVE_SERVICE_BOOT_SIZE: u16 = 64;
@@ -177,6 +208,15 @@ pub const NATIVE_DOMAIN_SET_PERSONALITY: u64 = 13;
 pub const NATIVE_DOMAIN_POLL_BACKGROUND: u64 = 14;
 pub const NATIVE_DOMAIN_EXEC: u64 = 15;
 pub const NATIVE_DOMAIN_HOST_REBOOT: u64 = 16;
+pub const NATIVE_DOMAIN_SPAWN_TOOL: u64 = 17;
+pub const NATIVE_DOMAIN_SPAWN_TOOL_QUERY: u64 = 18;
+pub const NATIVE_SPAWN_TOOL_RESULT_COMPLETED: u64 = 1;
+pub const NATIVE_SPAWN_TOOL_RESULT_FAILED: u64 = 2;
+pub const NATIVE_SPAWN_TOOL_REQUEST_SIZE: u32 = 48;
+pub const NATIVE_SPAWN_TOOL_REQUEST_VERSION: u16 = 0;
+pub const NATIVE_TOOL_BOOT_MAGIC: u64 = 0x4754_4f4f_4c5f_5630;
+pub const NATIVE_TOOL_BOOT_VERSION: u16 = 1;
+pub const NATIVE_TOOL_MAX_TEXT_SIZE: usize = 128;
 pub const NATIVE_DOMAIN_EXEC_REQUEST_SIZE: u32 = 40;
 pub const NATIVE_DOMAIN_EXEC_REQUEST_VERSION: u16 = 0;
 pub const NATIVE_DOMAIN_EXEC_INTERACTIVE: u16 = 1 << 0;
@@ -406,6 +446,9 @@ const _: () = assert!(core::mem::size_of::<NativeImageStoreRequestV0>() == 72);
 const _: () = assert!(core::mem::align_of::<NativeImageStoreRequestV0>() == 8);
 pub const NATIVE_ROOT_OPERATION: u64 = 17;
 pub const NATIVE_ROOT_READ_DIRECTORY: u64 = 3;
+pub const NATIVE_ROOT_READ: u64 = 2;
+pub const NATIVE_ROOT_READ_REQUEST_SIZE: u32 = 48;
+pub const NATIVE_ROOT_MAX_READ_SIZE: usize = 64;
 pub const NATIVE_ROOT_DIRECTORY_REQUEST_SIZE: u32 = 48;
 pub const NATIVE_ROOT_DIRECTORY_RECORD_HEADER_SIZE: usize = 32;
 pub const NATIVE_ROOT_MAX_DIRECTORY_RECORD_SIZE: usize = 287;
@@ -498,6 +541,23 @@ pub struct NativeRootDirectoryRequestV4 {
     pub cursor: u64,
     pub output_address: u64,
     pub output_capacity: u64,
+}
+
+/// Measured-root read request (control ABI v4, ROOT_READ): reads up to
+/// `NATIVE_ROOT_MAX_READ_SIZE` bytes at `offset` from the file at
+/// `path_address`/`path_size` into the caller's output buffer. The call
+/// returns the number of bytes read (0 at EOF) or `NATIVE_CALL_FAILED`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NativeRootReadRequestV4 {
+    pub size: u32,
+    pub version: u16,
+    pub reserved: u16,
+    pub path_address: u64,
+    pub path_size: u64,
+    pub offset: u64,
+    pub output_address: u64,
+    pub output_size: u64,
 }
 
 #[repr(C)]
@@ -619,6 +679,74 @@ impl NativeHostInspectRecordV0 {
 }
 
 const _: () = assert!(core::mem::size_of::<NativeRootDirectoryRequestV4>() == 48);
+const _: () = assert!(core::mem::size_of::<NativeRootReadRequestV4>() == 48);
+
+/// Spawn-tool request (domain control sub-op `NATIVE_DOMAIN_SPAWN_TOOL`):
+/// run the measured-root program at `path_address`/`path_size` with the
+/// argument bytes at `text_address`/`text_size`. The call suspends the
+/// caller until the kernel has run the tool; the outcome is then read
+/// with `NATIVE_DOMAIN_SPAWN_TOOL_QUERY` (1 = completed, 2 = failed).
+/// `exit_status_address` is reserved and ignored in v0.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NativeSpawnToolRequestV0 {
+    pub size: u32,
+    pub version: u16,
+    pub reserved: u16,
+    pub path_address: u64,
+    pub path_size: u64,
+    pub text_address: u64,
+    pub text_size: u64,
+    pub exit_status_address: u64,
+}
+
+const _: () = assert!(core::mem::size_of::<NativeSpawnToolRequestV0>() == 48);
+
+/// Boot record handed to a spawned native tool in its boot-info page
+/// (pointer arrives in RBX at entry, forwarded to `main` in RDI).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NativeToolBootV0 {
+    pub magic: u64,
+    pub version: u16,
+    pub size: u16,
+    /// v1: optional measured-root READ capability handle (0 = none);
+    /// `reserved` padding (must be 0) follows in v0 layout.
+    pub root_capability: u64,
+    pub console_capability: u64,
+    pub text_size: u64,
+    pub text: [u8; NATIVE_TOOL_MAX_TEXT_SIZE],
+}
+
+const _: () = assert!(core::mem::size_of::<NativeToolBootV0>() == 168);
+
+impl NativeToolBootV0 {
+    pub fn new(console_capability: u64, text: &[u8]) -> Self {
+        Self::new_with_root(console_capability, 0, text)
+    }
+
+    pub fn new_with_root(console_capability: u64, root_capability: u64, text: &[u8]) -> Self {
+        let mut record = Self {
+            magic: NATIVE_TOOL_BOOT_MAGIC,
+            version: NATIVE_TOOL_BOOT_VERSION,
+            size: core::mem::size_of::<Self>() as u16,
+            root_capability,
+            console_capability,
+            text_size: text.len() as u64,
+            text: [0; NATIVE_TOOL_MAX_TEXT_SIZE],
+        };
+        record.text[..text.len()].copy_from_slice(text);
+        record
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.magic == NATIVE_TOOL_BOOT_MAGIC
+            && self.version <= NATIVE_TOOL_BOOT_VERSION
+            && self.size as usize == core::mem::size_of::<Self>()
+            && self.console_capability != 0
+            && (self.text_size as usize) <= NATIVE_TOOL_MAX_TEXT_SIZE
+    }
+}
 const _: () = assert!(core::mem::size_of::<NativeHostInspectRequestV0>() == 32);
 const _: () = assert!(core::mem::size_of::<NativeHostInspectRecordV0>() == 40);
 const _: () = assert!(core::mem::size_of::<NativeDomainRequestV3>() == 232);

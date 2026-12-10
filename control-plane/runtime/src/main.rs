@@ -550,6 +550,17 @@ _start:
 "#
 );
 
+#[cfg(target_arch = "aarch64")]
+global_asm!(
+    r#"
+    .section .text._start
+    .global _start
+_start:
+    bl ginux_controller_main
+    brk #0
+"#
+);
+
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
     write(LINUX_STDOUT, b"ginux: controller panic\r\n");
@@ -3029,6 +3040,28 @@ fn linux_syscall(number: u64, first: u64, second: u64, third: u64) -> u64 {
     result
 }
 
+#[cfg(target_arch = "aarch64")]
+fn linux_syscall(number: u64, first: u64, second: u64, third: u64) -> u64 {
+    let result: u64;
+    unsafe {
+        asm!(
+            "svc #0",
+            inlateout("x0") first => result,
+            in("x1") second,
+            in("x2") third,
+            in("x8") number,
+            lateout("x3") _,
+            lateout("x4") _,
+            lateout("x5") _,
+            lateout("x6") _,
+            lateout("x7") _,
+            options(nostack)
+        );
+    }
+    result
+}
+
+#[cfg(target_arch = "x86_64")]
 fn linux_syscall6(
     number: u64,
     first: u64,
@@ -3051,6 +3084,35 @@ fn linux_syscall6(
             in("r9") sixth,
             lateout("rcx") _,
             lateout("r11") _,
+            options(nostack)
+        );
+    }
+    result
+}
+
+#[cfg(target_arch = "aarch64")]
+fn linux_syscall6(
+    number: u64,
+    first: u64,
+    second: u64,
+    third: u64,
+    fourth: u64,
+    fifth: u64,
+    sixth: u64,
+) -> u64 {
+    let result: u64;
+    unsafe {
+        asm!(
+            "svc #0",
+            inlateout("x0") first => result,
+            in("x1") second,
+            in("x2") third,
+            in("x3") fourth,
+            in("x4") fifth,
+            in("x5") sixth,
+            in("x8") number,
+            lateout("x6") _,
+            lateout("x7") _,
             options(nostack)
         );
     }
