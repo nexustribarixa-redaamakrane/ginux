@@ -27,7 +27,10 @@ needs on AArch64: pipes, poll, select/pselect6, dup/dup3/dup2 and fcntl.
 - Probe: `pipe2` invalid flags and nonblocking creation, `fcntl` read/write
   flags, and `dup` execute on AArch64.
 - Remaining probe fault: an EL1 alignment fault (`esr=0x96000021`,
-  `far=0xD7FF2`) after the dup stage - under investigation.
+  `far=0xD7FF2`) after the dup stage. The faulting instruction is
+  `ldr x8, [x8]` with `x8 = 0xD7FF2` (device memory), so a pointer is
+  corrupted on the EL1 path; it needs a debugger session (symbolized ELR,
+  register history) rather than further blind bisection.
 - Normal `aarch64-smoke.sh` run (GICv2/GICv3) with the new descriptor code.
 
 ## Next
