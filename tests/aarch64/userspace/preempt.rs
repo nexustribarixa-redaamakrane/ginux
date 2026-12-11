@@ -16,7 +16,7 @@ use core::panic::PanicInfo;
 const SYS_WRITE: u64 = 64;
 const SYS_EXIT: u64 = 93;
 
-const TARGET_ITERATIONS: u64 = 2_000_000;
+const TARGET_ITERATIONS: u64 = 200_000_000;
 
 static mut COUNTERS: [u64; 2] = [0; 2];
 static mut SAW_OTHER: [u64; 2] = [0; 2];
@@ -126,8 +126,11 @@ extern "C" fn ginux_user_main(sp: u64) -> ! {
 
     let counters = core::ptr::addr_of_mut!(COUNTERS) as *mut u64;
     let saw = core::ptr::addr_of_mut!(SAW_OTHER) as *mut u64;
+    // Run until the other thread has demonstrably made progress, so a pass
+    // requires real interleaving rather than a lucky short workload. The
+    // bound only exists to keep a non-preempting kernel from hanging.
     let mut iteration = 0u64;
-    while iteration < TARGET_ITERATIONS {
+    while unsafe { core::ptr::read_volatile(saw.add(id)) } == 0 && iteration < TARGET_ITERATIONS {
         unsafe {
             let own = core::ptr::read_volatile(counters.add(id));
             core::ptr::write_volatile(counters.add(id), own + 1);

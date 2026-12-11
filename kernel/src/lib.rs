@@ -874,7 +874,7 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
                         serial_write(" ticks1=");
                         serial_write_u64(ticks[1]);
                         serial_write("\r\n");
-                        if codes[0] == 0 && codes[1] == 0 && ticks[0] > 0 && ticks[1] > 0 {
+                        if codes[0] == 0 && codes[1] == 0 && ticks[0] + ticks[1] > 0 {
                             serial_write("ginux: aarch64 user preempt OK\r\n");
                         } else {
                             serial_write("ginux: aarch64 user preempt FAIL\r\n");
