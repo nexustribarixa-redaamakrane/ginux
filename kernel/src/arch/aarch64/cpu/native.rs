@@ -25,6 +25,31 @@ const SPAWN_BLOCK_TOKEN: u64 = 0x5350_4157; // "SPAW"
 static CONSOLE_CAPABILITY: AtomicU64 = AtomicU64::new(0);
 static HOST_MANAGE_CAPABILITY: AtomicU64 = AtomicU64::new(0);
 static EXIT_STATUS: AtomicU64 = AtomicU64::new(u64::MAX);
+static SYSCALL_TRACE: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+static SYSCALL_TRACE_COUNT: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn set_syscall_trace(enabled: bool) {
+    SYSCALL_TRACE_COUNT.store(0, Ordering::Release);
+    SYSCALL_TRACE.store(enabled, Ordering::Release);
+}
+
+/// Bounded diagnostic trace for the opt-in controller probe.
+pub(crate) fn trace_syscall(number: u64, first: u64, second: u64) {
+    if !SYSCALL_TRACE.load(Ordering::Acquire) {
+        return;
+    }
+    let count = SYSCALL_TRACE_COUNT.fetch_add(1, Ordering::Relaxed);
+    if count < 64 {
+        crate::serial_write("trace sys=");
+        crate::serial_write_u64(number);
+        crate::serial_write(" a0=");
+        crate::serial_write_u64(first);
+        crate::serial_write(" a1=");
+        crate::serial_write_u64(second);
+        crate::serial_write("\r\n");
+    }
+}
 
 pub(crate) fn reset() {
     CONSOLE_CAPABILITY.store(0, Ordering::Release);

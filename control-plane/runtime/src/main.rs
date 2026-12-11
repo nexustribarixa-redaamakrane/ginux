@@ -9,29 +9,28 @@ use ginux_native_abi::{
     native_control_abi_is_compatible, GinuxControlIoctlV0, NativeControlDescriptorV4,
     NativeDisplayRequestV0, NativeDomainExecArgumentV0, NativeDomainExecRequestV0,
     NativeDomainRequestV3, NativeHostInspectRecordV0, NativeHostInspectRequestV0,
-    NativeInputEventV0, NativeNetworkInventoryRequestV0, NativeRootDirectoryRequestV4,
-    GINUX_CONTROL_IOCTL, NATIVE_CALL_FAILED, NATIVE_CONSOLE_MAX_LINE_BYTES,
-    NATIVE_CONTROL_DESCRIPTOR_OPERATION, NATIVE_CONTROL_DESCRIPTOR_SIZE,
-    NATIVE_CONTROL_DISCOVERY_OPERATION, NATIVE_CONTROL_MAX_BUFFERED_CONSOLE_BYTES,
-    NATIVE_DISPLAY_MAP, NATIVE_DISPLAY_OPERATION, NATIVE_DISPLAY_QUERY, NATIVE_DOMAIN_ATTACH,
-    NATIVE_DOMAIN_CONFIG_AUTOSTART, NATIVE_DOMAIN_CONFIG_CPU, NATIVE_DOMAIN_CONFIG_IMAGE,
-    NATIVE_DOMAIN_CONFIG_INIT, NATIVE_DOMAIN_CONFIG_MEMORY, NATIVE_DOMAIN_CONFIG_PERSONALITY,
-    NATIVE_DOMAIN_CONTROL_OPERATION, NATIVE_DOMAIN_CREATE, NATIVE_DOMAIN_CURSOR_END,
-    NATIVE_DOMAIN_EXEC, NATIVE_DOMAIN_EXEC_INTERACTIVE, NATIVE_DOMAIN_EXEC_MAX_ARGUMENTS,
-    NATIVE_DOMAIN_HOST_REBOOT, NATIVE_DOMAIN_HOST_SHUTDOWN, NATIVE_DOMAIN_INJECT_FAILURE,
-    NATIVE_DOMAIN_LIMIT, NATIVE_DOMAIN_MAX_NAME_SIZE, NATIVE_DOMAIN_POLL_BACKGROUND,
-    NATIVE_DOMAIN_QUERY, NATIVE_DOMAIN_RESTART, NATIVE_DOMAIN_RUNTIME_CONSOLE_ATTACHED,
+    NativeInputEventV0, NativeNetworkInventoryRequestV0, NativeRootReadRequestV4,
+    NativeSpawnToolRequestV0, GINUX_CONTROL_IOCTL, NATIVE_CALL_FAILED,
+    NATIVE_CONSOLE_MAX_LINE_BYTES, NATIVE_CONTROL_DESCRIPTOR_OPERATION,
+    NATIVE_CONTROL_DESCRIPTOR_SIZE, NATIVE_CONTROL_DISCOVERY_OPERATION,
+    NATIVE_CONTROL_MAX_BUFFERED_CONSOLE_BYTES, NATIVE_DISPLAY_MAP, NATIVE_DISPLAY_OPERATION,
+    NATIVE_DISPLAY_QUERY, NATIVE_DOMAIN_ATTACH, NATIVE_DOMAIN_CONFIG_AUTOSTART,
+    NATIVE_DOMAIN_CONFIG_CPU, NATIVE_DOMAIN_CONFIG_IMAGE, NATIVE_DOMAIN_CONFIG_INIT,
+    NATIVE_DOMAIN_CONFIG_MEMORY, NATIVE_DOMAIN_CONFIG_PERSONALITY, NATIVE_DOMAIN_CONTROL_OPERATION,
+    NATIVE_DOMAIN_CREATE, NATIVE_DOMAIN_CURSOR_END, NATIVE_DOMAIN_EXEC,
+    NATIVE_DOMAIN_EXEC_INTERACTIVE, NATIVE_DOMAIN_EXEC_MAX_ARGUMENTS, NATIVE_DOMAIN_HOST_REBOOT,
+    NATIVE_DOMAIN_HOST_SHUTDOWN, NATIVE_DOMAIN_INJECT_FAILURE, NATIVE_DOMAIN_LIMIT,
+    NATIVE_DOMAIN_MAX_NAME_SIZE, NATIVE_DOMAIN_POLL_BACKGROUND, NATIVE_DOMAIN_QUERY,
+    NATIVE_DOMAIN_RESTART, NATIVE_DOMAIN_RUNTIME_CONSOLE_ATTACHED,
     NATIVE_DOMAIN_RUNTIME_ROOTFS_READY, NATIVE_DOMAIN_RUNTIME_SUSPENDED,
     NATIVE_DOMAIN_SET_AUTOSTART, NATIVE_DOMAIN_SET_CPU, NATIVE_DOMAIN_SET_IMAGE,
     NATIVE_DOMAIN_SET_INIT, NATIVE_DOMAIN_SET_MEMORY_MIB, NATIVE_DOMAIN_SET_PERSONALITY,
-    NATIVE_DOMAIN_START_ATTACHED, NATIVE_DOMAIN_STATE_BOOTING, NATIVE_DOMAIN_STATE_CONFIGURED,
-    NATIVE_DOMAIN_STATE_CREATED, NATIVE_DOMAIN_STATE_FAILED, NATIVE_DOMAIN_STATE_RUNNING,
-    NATIVE_DOMAIN_STATE_STARTING, NATIVE_DOMAIN_STATE_STOPPED, NATIVE_DOMAIN_STOP,
-    NATIVE_HOST_INSPECT_OPERATION, NATIVE_HOST_INSPECT_RECORD_SIZE,
-    NATIVE_HOST_INSPECT_REQUEST_SIZE, NATIVE_HOST_INSPECT_STATE_READY,
-    NATIVE_HOST_INSPECT_STATE_STOPPING, NATIVE_HOST_INSPECT_VERSION,
-    NATIVE_HOST_PROCESS_KIND_CONTROLLER, NATIVE_HOST_PROCESS_KIND_DOMAIN_INIT,
-    NATIVE_HOST_PROC_ENUMERATE, NATIVE_HOST_PROC_STATUS, NATIVE_INPUT_KIND_KEY,
+    NATIVE_DOMAIN_SPAWN_TOOL, NATIVE_DOMAIN_SPAWN_TOOL_QUERY, NATIVE_DOMAIN_START_ATTACHED,
+    NATIVE_DOMAIN_STATE_BOOTING, NATIVE_DOMAIN_STATE_CONFIGURED, NATIVE_DOMAIN_STATE_CREATED,
+    NATIVE_DOMAIN_STATE_FAILED, NATIVE_DOMAIN_STATE_RUNNING, NATIVE_DOMAIN_STATE_STARTING,
+    NATIVE_DOMAIN_STATE_STOPPED, NATIVE_DOMAIN_STOP, NATIVE_HOST_INSPECT_OPERATION,
+    NATIVE_HOST_INSPECT_RECORD_SIZE, NATIVE_HOST_INSPECT_REQUEST_SIZE, NATIVE_HOST_INSPECT_VERSION,
+    NATIVE_HOST_PROCESS_KIND_CONTROLLER, NATIVE_HOST_PROC_STATUS, NATIVE_INPUT_KIND_KEY,
     NATIVE_INPUT_KIND_POINTER_BUTTON, NATIVE_INPUT_KIND_POINTER_MOTION, NATIVE_INPUT_OPERATION,
     NATIVE_INPUT_READ, NATIVE_LINUX_ABI_TEST_COUNT, NATIVE_LINUX_ABI_TEST_OPERATION,
     NATIVE_NETWORK_APPLY_VERSION, NATIVE_NETWORK_DEVICE_APPLY, NATIVE_NETWORK_DEVICE_DHCP,
@@ -43,9 +42,10 @@ use ginux_native_abi::{
     NATIVE_NETWORK_INVENTORY_QUERY, NATIVE_NETWORK_INVENTORY_QUERY_ATTACHMENT,
     NATIVE_NETWORK_INVENTORY_SET_LINK, NATIVE_NETWORK_KIND_MASK, NATIVE_NETWORK_KIND_VIRTUAL,
     NATIVE_NETWORK_MAX_NAME_SIZE, NATIVE_NETWORK_SNAPSHOT_SIZE, NATIVE_NETWORK_SNAPSHOT_VERSION,
-    NATIVE_ROOT_DIRECTORY_RECORD_HEADER_SIZE, NATIVE_ROOT_DIRECTORY_REQUEST_SIZE,
-    NATIVE_ROOT_MAX_DIRECTORY_RECORD_SIZE, NATIVE_ROOT_OPERATION, NATIVE_ROOT_READ_DIRECTORY,
-    NATIVE_SERVICE_EXIT_COMPLETED, NATIVE_SERVICE_EXIT_REJECTED,
+    NATIVE_ROOT_MAX_READ_SIZE, NATIVE_ROOT_OPERATION, NATIVE_ROOT_READ,
+    NATIVE_ROOT_READ_REQUEST_SIZE, NATIVE_SERVICE_EXIT_COMPLETED, NATIVE_SERVICE_EXIT_REJECTED,
+    NATIVE_SPAWN_TOOL_REQUEST_SIZE, NATIVE_SPAWN_TOOL_REQUEST_VERSION,
+    NATIVE_SPAWN_TOOL_RESULT_COMPLETED, NATIVE_TOOL_MAX_TEXT_SIZE,
 };
 
 const MAX_LINE: usize = NATIVE_CONSOLE_MAX_LINE_BYTES as usize;
@@ -204,6 +204,29 @@ const COMMAND_TEST_LINUX: u16 = 23;
 const COMMAND_DOMAIN_ATTACH: u16 = 24;
 const COMMAND_DOMAIN_EXEC: u16 = 26;
 const COMMAND_NETWORK_NEW: u16 = 25;
+const COMMAND_INIT_STATUS: u16 = 27;
+const COMMAND_INIT_SINGLEUSER: u16 = 28;
+const COMMAND_INIT_MULTIUSER: u16 = 29;
+const COMMAND_INIT_REBOOT: u16 = 30;
+const COMMAND_INIT_SHUTDOWN: u16 = 31;
+const COMMAND_INIT_LEVEL_0: u16 = 40;
+const COMMAND_INIT_LEVEL_1: u16 = 41;
+const COMMAND_INIT_LEVEL_3: u16 = 42;
+const COMMAND_INIT_LEVEL_6: u16 = 43;
+const COMMAND_ECHO: u16 = 32;
+const COMMAND_CAT: u16 = 33;
+const COMMAND_UNAME: u16 = 34;
+const COMMAND_VERSION: u16 = 35;
+const COMMAND_HOSTNAME: u16 = 36;
+const COMMAND_CLEAR: u16 = 37;
+const COMMAND_LOGIN: u16 = 38;
+const COMMAND_SHELL: u16 = 44;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum InitState {
+    SingleUser,
+    Multiuser,
+}
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum LinuxTestResult {
@@ -470,6 +493,72 @@ const DOMAIN_COMMANDS: &[Command<'static>] = &[
     ),
 ];
 
+const INIT_COMMANDS: &[Command<'static>] = &[
+    Command::leaf(
+        b"status",
+        b"init status",
+        b"Show host init (PID 1) state",
+        COMMAND_INIT_STATUS,
+        Arity::exact(0),
+    ),
+    Command::leaf(
+        b"singleuser",
+        b"init singleuser",
+        b"Stop domains and enter the recovery console",
+        COMMAND_INIT_SINGLEUSER,
+        Arity::exact(0),
+    ),
+    Command::leaf(
+        b"multiuser",
+        b"init multiuser",
+        b"Start autostart domains and enter multiuser",
+        COMMAND_INIT_MULTIUSER,
+        Arity::exact(0),
+    ),
+    Command::leaf(
+        b"reboot",
+        b"init reboot",
+        b"Stop domains, then reboot the host",
+        COMMAND_INIT_REBOOT,
+        Arity::exact(0),
+    ),
+    Command::leaf(
+        b"shutdown",
+        b"init shutdown",
+        b"Stop domains, then shut down the host",
+        COMMAND_INIT_SHUTDOWN,
+        Arity::exact(0),
+    ),
+    Command::leaf(
+        b"0",
+        b"init 0",
+        b"BSD runlevel 0: poweroff",
+        COMMAND_INIT_LEVEL_0,
+        Arity::exact(0),
+    ),
+    Command::leaf(
+        b"1",
+        b"init 1",
+        b"BSD runlevel 1: single-user",
+        COMMAND_INIT_LEVEL_1,
+        Arity::exact(0),
+    ),
+    Command::leaf(
+        b"3",
+        b"init 3",
+        b"BSD runlevel 3: multiuser",
+        COMMAND_INIT_LEVEL_3,
+        Arity::exact(0),
+    ),
+    Command::leaf(
+        b"6",
+        b"init 6",
+        b"BSD runlevel 6: reboot",
+        COMMAND_INIT_LEVEL_6,
+        Arity::exact(0),
+    ),
+];
+
 const ROOT_COMMANDS: &[Command<'static>] = &[
     Command::leaf(
         b"help",
@@ -531,6 +620,68 @@ const ROOT_COMMANDS: &[Command<'static>] = &[
         COMMAND_SHUTDOWN,
         Arity::exact(0),
     ),
+    Command::group(
+        b"init",
+        b"init COMMAND",
+        b"Host init (PID 1) control",
+        INIT_COMMANDS,
+    ),
+    Command::leaf(
+        b"echo",
+        b"echo [ARGS...]",
+        b"Print arguments",
+        COMMAND_ECHO,
+        Arity::range(0, 16),
+    ),
+    Command::leaf(
+        b"cat",
+        b"cat PATH",
+        b"Print a measured-root file",
+        COMMAND_CAT,
+        Arity::exact(1),
+    ),
+    Command::leaf(
+        b"uname",
+        b"uname",
+        b"Show the system name",
+        COMMAND_UNAME,
+        Arity::exact(0),
+    ),
+    Command::leaf(
+        b"version",
+        b"version",
+        b"Show the release identity",
+        COMMAND_VERSION,
+        Arity::exact(0),
+    ),
+    Command::leaf(
+        b"hostname",
+        b"hostname",
+        b"Show the host name",
+        COMMAND_HOSTNAME,
+        Arity::exact(0),
+    ),
+    Command::leaf(
+        b"clear",
+        b"clear",
+        b"Clear the console",
+        COMMAND_CLEAR,
+        Arity::exact(0),
+    ),
+    Command::leaf(
+        b"login",
+        b"login",
+        b"Interactive native login program",
+        COMMAND_LOGIN,
+        Arity::exact(0),
+    ),
+    Command::leaf(
+        b"shell",
+        b"shell",
+        b"Interactive native shell program",
+        COMMAND_SHELL,
+        Arity::exact(0),
+    ),
 ];
 
 const ROOT_COMMAND: Command<'static> = Command::group(
@@ -540,6 +691,7 @@ const ROOT_COMMAND: Command<'static> = Command::group(
     ROOT_COMMANDS,
 );
 
+#[cfg(target_arch = "x86_64")]
 global_asm!(
     r#"
     .text
@@ -571,7 +723,6 @@ fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
 extern "C" fn ginux_controller_main() -> ! {
     let console = LINUX_STDOUT;
     let host = GINUX_HOST_FD;
-    let root = GINUX_ROOT_FD;
     let network = GINUX_NETWORK_FD;
     let identity = unsafe { core::ptr::read_volatile(&CONTROLLER_IDENTITY) };
     if identity != b"GINUX_CONTROLLER_V0"
@@ -637,9 +788,24 @@ extern "C" fn ginux_controller_main() -> ! {
         write(console, b"eth0: automatic DHCP configuration\r\n");
         set_dhcp_network(console, network);
     }
+    // Host init (PID 1) boot sequence (ADR 0005): facilities are proven by
+    // the kernel before PID 1 runs; init adopts them here in rc order and
+    // owns their lifecycle from this point on.
+    let mut init_state = InitState::Multiuser;
+    let mut respawn_attempts = [0_u8; NATIVE_DOMAIN_LIMIT];
+    run_boot_rc(console, host);
+    // Boot runlevel (Gate 55): `single` in etc/ginux-runlevel selects
+    // the recovery console instead of multiuser.
+    if read_boot_runlevel_single(GINUX_ROOT_FD) {
+        init_state = InitState::SingleUser;
+        enter_singleuser(console, host);
+    }
     loop {
         let mut background = NativeDomainRequestV3::zeroed();
         let _ = domain_call(host, NATIVE_DOMAIN_POLL_BACKGROUND, &mut background);
+        if init_state == InitState::Multiuser {
+            respawn_failed_autostart_domains(console, host, &mut respawn_attempts);
+        }
         desktop.view = collect_system_view(host);
         render_controller_desktop(GINUX_DISPLAY_FD, &mut desktop, false);
         write(console, b"ginux> ");
@@ -682,7 +848,9 @@ extern "C" fn ginux_controller_main() -> ! {
                 write(console, b"- controller: active, ring 3\r\n");
                 write(console, b"- boot modules: embedded, sealed\r\n");
             }
-            COMMAND_PS => show_processes(console, host),
+            COMMAND_PS => {
+                spawn_tool(console, host, b"native/base-ps", b"ps", b"");
+            }
             COMMAND_SHUTDOWN => {
                 write(console, b"Shutting down Ginux.\r\n");
                 if call(
@@ -697,14 +865,22 @@ extern "C" fn ginux_controller_main() -> ! {
                 exit(NATIVE_SERVICE_EXIT_COMPLETED);
             }
             COMMAND_LS => {
+                // Both listings are standalone programs (Gates 52/58):
+                // measured root via base-ls, /proc via base-proc.
                 let path = invocation.arguments().first().unwrap_or_default();
                 let path = path.strip_prefix(b"/").unwrap_or(path);
                 if path == b"proc" {
-                    list_proc_directory(console, host, b"");
-                } else if let Some(path) = path.strip_prefix(b"proc/") {
-                    list_proc_directory(console, host, path);
+                    spawn_tool(console, host, b"native/base-proc", b"ls", b"");
+                } else if let Some(sub) = path.strip_prefix(b"proc/") {
+                    if sub.len() > NATIVE_TOOL_MAX_TEXT_SIZE {
+                        write(console, b"ls: path too long\r\n");
+                    } else {
+                        spawn_tool(console, host, b"native/base-proc", b"ls", sub);
+                    }
+                } else if path.len() > NATIVE_TOOL_MAX_TEXT_SIZE {
+                    write(console, b"ls: path too long\r\n");
                 } else {
-                    list_directory(console, root, path);
+                    spawn_tool(console, host, b"native/base-ls", b"ls", path);
                 }
             }
             COMMAND_DOMAIN_NEW..=COMMAND_DOMAIN_FAIL => {
@@ -732,9 +908,294 @@ extern "C" fn ginux_controller_main() -> ! {
             }
             COMMAND_PING => ping(console, network, invocation.arguments()),
             COMMAND_TEST_LINUX => test_linux_userspace(console, host, invocation.arguments()),
+            COMMAND_INIT_STATUS => show_init_status(console, host, init_state),
+            COMMAND_INIT_SINGLEUSER => {
+                enter_singleuser(console, host);
+                init_state = InitState::SingleUser;
+            }
+            COMMAND_INIT_MULTIUSER => {
+                enter_multiuser(console, host, &mut respawn_attempts);
+                init_state = InitState::Multiuser;
+            }
+            COMMAND_INIT_REBOOT => {
+                init_power(console, host, NATIVE_DOMAIN_HOST_REBOOT);
+            }
+            COMMAND_INIT_SHUTDOWN => {
+                init_power(console, host, NATIVE_DOMAIN_HOST_SHUTDOWN);
+            }
+            COMMAND_INIT_LEVEL_0 => {
+                init_power(console, host, NATIVE_DOMAIN_HOST_SHUTDOWN);
+            }
+            COMMAND_INIT_LEVEL_6 => {
+                init_power(console, host, NATIVE_DOMAIN_HOST_REBOOT);
+            }
+            COMMAND_INIT_LEVEL_1 => {
+                enter_singleuser(console, host);
+                init_state = InitState::SingleUser;
+            }
+            COMMAND_INIT_LEVEL_3 => {
+                enter_multiuser(console, host, &mut respawn_attempts);
+                init_state = InitState::Multiuser;
+            }
+            COMMAND_ECHO => {
+                // `echo` is a standalone native program (see
+                // specs/host/init-v0.md): init spawns it through the
+                // kernel spawn ABI with the joined arguments as text.
+                let mut text = [0_u8; NATIVE_TOOL_MAX_TEXT_SIZE];
+                let mut length = 0_usize;
+                let mut too_long = false;
+                for argument in invocation.arguments() {
+                    let extra = argument.len() + usize::from(length > 0);
+                    if length + extra > text.len() {
+                        too_long = true;
+                        break;
+                    }
+                    if length > 0 {
+                        text[length] = b' ';
+                        length += 1;
+                    }
+                    text[length..length + argument.len()].copy_from_slice(argument);
+                    length += argument.len();
+                }
+                if too_long {
+                    write(console, b"echo: argument too long\r\n");
+                } else {
+                    spawn_tool(console, host, b"native/base-echo", b"echo", &text[..length]);
+                }
+            }
+            COMMAND_CAT => {
+                // `cat` is a standalone native program (Gate 50):
+                // init spawns base-cat with the path as spawn text;
+                // /proc/<pid>/status goes to base-proc (Gate 59).
+                let path = invocation.arguments().first().unwrap_or_default();
+                let path = path.strip_prefix(b"/").unwrap_or(path);
+                let proc_status = path
+                    .strip_prefix(b"proc/")
+                    .and_then(|rest| rest.strip_suffix(b"/status"));
+                if path.len() > NATIVE_TOOL_MAX_TEXT_SIZE
+                    || proc_status.is_some_and(|pid| pid.len() + 7 > NATIVE_TOOL_MAX_TEXT_SIZE)
+                {
+                    write(console, b"cat: path too long\r\n");
+                } else if let Some(pid) = proc_status {
+                    let mut text = [0_u8; NATIVE_TOOL_MAX_TEXT_SIZE];
+                    text[..7].copy_from_slice(b"status:");
+                    text[7..7 + pid.len()].copy_from_slice(pid);
+                    spawn_tool(
+                        console,
+                        host,
+                        b"native/base-proc",
+                        b"cat",
+                        &text[..7 + pid.len()],
+                    );
+                } else {
+                    spawn_tool(console, host, b"native/base-cat", b"cat", path);
+                }
+            }
+            COMMAND_UNAME => {
+                spawn_tool(console, host, b"native/base-uname", b"uname", b"");
+            }
+            COMMAND_VERSION => {
+                spawn_tool(console, host, b"native/base-cat", b"cat", b"etc/os-release");
+            }
+            COMMAND_HOSTNAME => {
+                spawn_tool(console, host, b"native/base-cat", b"cat", b"etc/hostname");
+            }
+            COMMAND_LOGIN => {
+                spawn_tool(console, host, b"native/base-login", b"login", b"");
+            }
+            COMMAND_SHELL => {
+                spawn_tool(console, host, b"native/base-shell", b"shell", b"");
+            }
+            COMMAND_CLEAR => {
+                spawn_tool(console, host, b"native/base-clear", b"clear", b"");
+            }
             _ => exit(NATIVE_SERVICE_EXIT_REJECTED),
         }
     }
+}
+
+fn read_boot_runlevel_single(root: u64) -> bool {
+    const PATH: &[u8] = b"etc/ginux-runlevel";
+    let mut output = [0_u8; NATIVE_ROOT_MAX_READ_SIZE];
+    let request = NativeRootReadRequestV4 {
+        size: NATIVE_ROOT_READ_REQUEST_SIZE,
+        version: 4,
+        reserved: 0,
+        path_address: PATH.as_ptr() as u64,
+        path_size: PATH.len() as u64,
+        offset: 0,
+        output_address: output.as_mut_ptr() as u64,
+        output_size: output.len() as u64,
+    };
+    let result = call(
+        NATIVE_ROOT_OPERATION,
+        root,
+        NATIVE_ROOT_READ,
+        (&request as *const NativeRootReadRequestV4) as u64,
+    );
+    let Ok(size) = usize::try_from(result) else {
+        return false;
+    };
+    let Some(bytes) = output.get(..size.min(output.len())) else {
+        return false;
+    };
+    let mut text = bytes;
+    while matches!(text.last(), Some(b'\n' | b'\r' | b' ')) {
+        text = &text[..text.len() - 1];
+    }
+    text == b"single"
+}
+
+fn run_boot_rc(console: u64, host: u64) {
+    write(console, b"ginux: init PID 1: rc sequence\r\n");
+    write(
+        console,
+        b"rc: adopting kernel-proven volume, network, protocol, graphics facilities\r\n",
+    );
+    let mut count = 0;
+    let mut cursor = 0;
+    while let Some((_, request)) = next_domain(host, cursor) {
+        count += 1;
+        if request.value == NATIVE_DOMAIN_CURSOR_END || request.value <= cursor {
+            break;
+        }
+        cursor = request.value;
+    }
+    write(console, b"rc: ");
+    write_decimal(console, count);
+    write(console, b" domain(s) configured\r\n");
+    write(console, b"rc: multiuser reached\r\n");
+}
+
+fn show_init_status(console: u64, host: u64, state: InitState) {
+    let record = proc_request(host, NATIVE_HOST_PROC_STATUS, 1);
+    let pid = record
+        .filter(|record| record.kind == NATIVE_HOST_PROCESS_KIND_CONTROLLER)
+        .map(|record| record.pid)
+        .unwrap_or(1);
+    write(console, b"init: PID ");
+    write_decimal(console, pid);
+    write(
+        console,
+        match state {
+            InitState::SingleUser => b", single-user\r\n",
+            InitState::Multiuser => b", multiuser\r\n",
+        },
+    );
+}
+
+fn stop_running_domains(console: u64, host: u64) -> u64 {
+    let mut stopped = 0;
+    let mut cursor = 0;
+    while let Some((state, request)) = next_domain(host, cursor) {
+        let end = request.value == NATIVE_DOMAIN_CURSOR_END;
+        let next = request.value;
+        if matches!(
+            state,
+            NATIVE_DOMAIN_STATE_RUNNING
+                | NATIVE_DOMAIN_STATE_STARTING
+                | NATIVE_DOMAIN_STATE_BOOTING
+        ) {
+            let mut stop = request_for_name(request_name(&request));
+            if domain_call(host, NATIVE_DOMAIN_STOP, &mut stop) == NATIVE_DOMAIN_STATE_STOPPED {
+                stopped += 1;
+            }
+        }
+        if end || next <= cursor {
+            break;
+        }
+        cursor = next;
+    }
+    let _ = console;
+    stopped
+}
+
+fn enter_singleuser(console: u64, host: u64) {
+    let stopped = stop_running_domains(console, host);
+    write(console, b"rc: stopped ");
+    write_decimal(console, stopped);
+    write(console, b" domain(s)\r\n");
+    write(console, b"ginux: init: single-user (recovery console)\r\n");
+    // Getty-style: drop into the native login program; control
+    // returns here when it exits (Gate 54).
+    spawn_tool(console, host, b"native/base-login", b"login", b"");
+}
+
+fn enter_multiuser(console: u64, host: u64, respawn_attempts: &mut [u8; NATIVE_DOMAIN_LIMIT]) {
+    respawn_attempts.fill(0);
+    let mut started = 0;
+    let mut cursor = 0;
+    while let Some((state, request)) = next_domain(host, cursor) {
+        let end = request.value == NATIVE_DOMAIN_CURSOR_END;
+        let next = request.value;
+        if request.config_flags & NATIVE_DOMAIN_CONFIG_AUTOSTART != 0
+            && state != NATIVE_DOMAIN_STATE_RUNNING
+            && state != NATIVE_DOMAIN_STATE_FAILED
+        {
+            let mut start = request_for_name(request_name(&request));
+            if domain_call(host, NATIVE_DOMAIN_RESTART, &mut start) != NATIVE_CALL_FAILED {
+                started += 1;
+            }
+        }
+        if end || next <= cursor {
+            break;
+        }
+        cursor = next;
+    }
+    write(console, b"rc: started ");
+    write_decimal(console, started);
+    write(console, b" autostart domain(s)\r\n");
+    write(console, b"ginux: init: multiuser\r\n");
+}
+
+fn respawn_failed_autostart_domains(
+    console: u64,
+    host: u64,
+    respawn_attempts: &mut [u8; NATIVE_DOMAIN_LIMIT],
+) {
+    let mut cursor = 0;
+    let mut slot = 0_usize;
+    while let Some((state, request)) = next_domain(host, cursor) {
+        let end = request.value == NATIVE_DOMAIN_CURSOR_END;
+        let next = request.value;
+        if state == NATIVE_DOMAIN_STATE_FAILED
+            && request.config_flags & NATIVE_DOMAIN_CONFIG_AUTOSTART != 0
+        {
+            if let Some(attempts) = respawn_attempts.get_mut(slot) {
+                if *attempts < 3 {
+                    *attempts += 1;
+                    let attempt = u64::from(*attempts);
+                    let name = request_name(&request);
+                    let mut restart = request_for_name(name);
+                    if domain_call(host, NATIVE_DOMAIN_RESTART, &mut restart) != NATIVE_CALL_FAILED
+                    {
+                        write(console, b"ginux: init: respawn ");
+                        write(console, name);
+                        write(console, b" attempt ");
+                        write_decimal(console, attempt);
+                        write(console, b"\r\n");
+                    }
+                }
+            }
+        }
+        slot += 1;
+        if end || next <= cursor {
+            break;
+        }
+        cursor = next;
+    }
+}
+
+fn init_power(console: u64, host: u64, operation: u64) {
+    write(console, b"rc: init shutdown sequence\r\n");
+    let stopped = stop_running_domains(console, host);
+    write(console, b"rc: stopped ");
+    write_decimal(console, stopped);
+    write(console, b" domain(s)\r\n");
+    if call(NATIVE_DOMAIN_CONTROL_OPERATION, host, operation, 0) == NATIVE_CALL_FAILED {
+        exit(NATIVE_SERVICE_EXIT_REJECTED);
+    }
+    exit(NATIVE_SERVICE_EXIT_COMPLETED);
 }
 
 fn read_line(
@@ -2729,161 +3190,36 @@ fn write(console: u64, bytes: &[u8]) {
     }
 }
 
-fn list_directory(console: u64, root: u64, path: &[u8]) {
-    let (path_address, path_size) = if path.is_empty() {
-        (0, 0)
-    } else {
-        (path.as_ptr() as u64, path.len() as u64)
+fn spawn_tool(console: u64, host: u64, tool_path: &[u8], name: &[u8], text: &[u8]) {
+    let request = NativeSpawnToolRequestV0 {
+        size: NATIVE_SPAWN_TOOL_REQUEST_SIZE,
+        version: NATIVE_SPAWN_TOOL_REQUEST_VERSION,
+        reserved: 0,
+        path_address: tool_path.as_ptr() as u64,
+        path_size: tool_path.len() as u64,
+        text_address: text.as_ptr() as u64,
+        text_size: text.len() as u64,
+        exit_status_address: 0,
     };
-    let mut cursor = 0;
-    let mut output = [0_u8; NATIVE_ROOT_MAX_DIRECTORY_RECORD_SIZE];
-    loop {
-        let request = NativeRootDirectoryRequestV4 {
-            size: NATIVE_ROOT_DIRECTORY_REQUEST_SIZE,
-            version: 4,
-            reserved: 0,
-            path_address,
-            path_size,
-            cursor,
-            output_address: output.as_mut_ptr() as u64,
-            output_capacity: output.len() as u64,
-        };
-        let result = call(
-            NATIVE_ROOT_OPERATION,
-            root,
-            NATIVE_ROOT_READ_DIRECTORY,
-            (&request as *const NativeRootDirectoryRequestV4) as u64,
-        );
-        if result == 0 {
-            return;
-        }
-        let Ok(record_size) = usize::try_from(result) else {
-            write(console, b"ls: inspection failed\r\n");
-            return;
-        };
-        if record_size > output.len()
-            || record_size < NATIVE_ROOT_DIRECTORY_RECORD_HEADER_SIZE
-            || read_u32(&output, 0) as usize != record_size
-            || read_u16(&output, 4) != 4
-        {
-            write(console, b"ls: path not found or not a directory\r\n");
-            return;
-        }
-        let next_cursor = read_u64(&output, 8);
-        let mode = read_u32(&output, 16);
-        let name_size = read_u32(&output, 20) as usize;
-        let Some(name_end) = NATIVE_ROOT_DIRECTORY_RECORD_HEADER_SIZE.checked_add(name_size) else {
-            write(console, b"ls: invalid root record\r\n");
-            return;
-        };
-        let Some(name) = output.get(NATIVE_ROOT_DIRECTORY_RECORD_HEADER_SIZE..name_end) else {
-            write(console, b"ls: invalid root record\r\n");
-            return;
-        };
-        let mut line = [0_u8; 258];
-        line[..name.len()].copy_from_slice(name);
-        let mut line_size = name.len();
-        if mode & 0o170000 == 0o040000 {
-            line[line_size] = b'/';
-            line_size += 1;
-        }
-        line[line_size..line_size + 2].copy_from_slice(b"\r\n");
-        line_size += 2;
-        write(console, &line[..line_size]);
-        if next_cursor <= cursor {
-            write(console, b"ls: invalid root cursor\r\n");
-            return;
-        }
-        cursor = next_cursor;
+    // The spawn call suspends init until the kernel has run the tool
+    // from its managed loop, then resumes here with rax = 0; the
+    // outcome is delivered by the query sub-op.
+    let _ = call(
+        NATIVE_DOMAIN_CONTROL_OPERATION,
+        host,
+        NATIVE_DOMAIN_SPAWN_TOOL,
+        (&request as *const NativeSpawnToolRequestV0) as u64,
+    );
+    let outcome = call(
+        NATIVE_DOMAIN_CONTROL_OPERATION,
+        host,
+        NATIVE_DOMAIN_SPAWN_TOOL_QUERY,
+        0,
+    );
+    if outcome != NATIVE_SPAWN_TOOL_RESULT_COMPLETED {
+        write(console, name);
+        write(console, b": spawn failed\r\n");
     }
-}
-
-fn show_processes(console: u64, host: u64) {
-    write(console, b"PID    PPID   STATE  NAME\r\n");
-    let mut cursor = 0;
-    loop {
-        let Some(directory_record) = proc_request(host, NATIVE_HOST_PROC_ENUMERATE, cursor) else {
-            return;
-        };
-        if directory_record.next_cursor <= cursor {
-            write(console, b"ps: inspection failed\r\n");
-            return;
-        }
-        let Some(record) = proc_request(host, NATIVE_HOST_PROC_STATUS, directory_record.pid) else {
-            write(console, b"ps: inspection failed\r\n");
-            return;
-        };
-        let domain = (record.kind == NATIVE_HOST_PROCESS_KIND_DOMAIN_INIT)
-            .then(|| domain_for_pid(host, record.pid))
-            .flatten();
-        let mut row = OutputLine::new();
-        row.decimal_padded(record.pid, 7);
-        row.decimal_padded(record.parent_pid, 7);
-        row.padded(
-            match record.state {
-                NATIVE_HOST_INSPECT_STATE_READY => b"R",
-                NATIVE_HOST_INSPECT_STATE_STOPPING => b"S",
-                _ => b"unknown",
-            },
-            7,
-        );
-        row.push(match record.kind {
-            NATIVE_HOST_PROCESS_KIND_CONTROLLER => b"controller",
-            NATIVE_HOST_PROCESS_KIND_DOMAIN_INIT => {
-                domain.as_ref().map(request_name).unwrap_or(b"unknown")
-            }
-            _ => b"unknown",
-        });
-        if record.kind == NATIVE_HOST_PROCESS_KIND_DOMAIN_INIT {
-            row.push(b":init");
-        }
-        row.push(b"\r\n");
-        row.write(console);
-        cursor = directory_record.next_cursor;
-    }
-}
-
-fn domain_for_pid(host: u64, pid: u64) -> Option<NativeDomainRequestV3> {
-    let slot = pid.checked_sub(100)?;
-    if slot >= NATIVE_DOMAIN_LIMIT as u64 {
-        return None;
-    }
-    let (state, request) = next_domain(host, slot)?;
-    (state == NATIVE_DOMAIN_STATE_RUNNING).then_some(request)
-}
-
-fn list_proc_directory(console: u64, host: u64, path: &[u8]) {
-    if path.is_empty() {
-        let mut cursor = 0;
-        loop {
-            let Some(record) = next_process(host, cursor) else {
-                return;
-            };
-            write_decimal(console, record.pid);
-            write(console, b"/\r\n");
-            cursor = record.next_cursor;
-        }
-    }
-    let Some(pid) = parse_decimal(path) else {
-        write(console, b"ls: path not found or not a directory\r\n");
-        return;
-    };
-    let mut cursor = 0;
-    loop {
-        let Some(record) = next_process(host, cursor) else {
-            write(console, b"ls: path not found or not a directory\r\n");
-            return;
-        };
-        if record.pid == pid {
-            write(console, b"status\r\n");
-            return;
-        }
-        cursor = record.next_cursor;
-    }
-}
-
-fn next_process(host: u64, cursor: u64) -> Option<NativeHostInspectRecordV0> {
-    proc_request(host, NATIVE_HOST_PROC_ENUMERATE, cursor)
 }
 
 fn proc_request(host: u64, command: u16, selector: u64) -> Option<NativeHostInspectRecordV0> {
@@ -2990,18 +3326,6 @@ impl OutputLine {
     }
 }
 
-fn read_u16(bytes: &[u8], offset: usize) -> u16 {
-    u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
-}
-
-fn read_u32(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
-}
-
-fn read_u64(bytes: &[u8], offset: usize) -> u64 {
-    u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
-}
-
 fn call(number: u64, capability: u64, first: u64, second: u64) -> u64 {
     let request = GinuxControlIoctlV0::new(number, first, second);
     linux_syscall(
@@ -3023,6 +3347,46 @@ fn exit(status: u8) -> ! {
     }
 }
 
+/// The controller is written against the x86_64 Linux syscall numbers; the
+/// AArch64 entry translates them at the boundary.
+#[cfg(target_arch = "aarch64")]
+fn aarch64_syscall_number(number: u64) -> u64 {
+    match number {
+        0 => 63,   // read
+        1 => 64,   // write
+        3 => 57,   // close
+        16 => 29,  // ioctl
+        24 => 124, // sched_yield
+        32 => 23,  // dup
+        39 => 172, // getpid
+        60 => 93,  // exit
+        63 => 160, // uname
+        72 => 25,  // fcntl
+        96 => 169, // gettimeofday
+        97 => 163, // getrlimit
+        99 => 179, // sysinfo
+        100 => 153, // times
+        102 => 174, // getuid
+        104 => 176, // getgid
+        107 => 175, // geteuid
+        108 => 177, // getegid
+        110 => 173, // getppid
+        111 => 155, // getpgrp
+        115 => 158, // getgroups
+        121 => 156, // getpgid
+        124 => 157, // getsid
+        186 => 178, // gettid
+        228 => 113, // clock_gettime
+        229 => 114, // clock_getres
+        270 => 72,  // pselect6
+        292 => 24,  // dup3
+        293 => 59,  // pipe2
+        318 => 278, // getrandom
+        other => other,
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
 fn linux_syscall(number: u64, first: u64, second: u64, third: u64) -> u64 {
     let result: u64;
     unsafe {
@@ -3042,6 +3406,7 @@ fn linux_syscall(number: u64, first: u64, second: u64, third: u64) -> u64 {
 
 #[cfg(target_arch = "aarch64")]
 fn linux_syscall(number: u64, first: u64, second: u64, third: u64) -> u64 {
+    let number = aarch64_syscall_number(number);
     let result: u64;
     unsafe {
         asm!(
@@ -3100,6 +3465,7 @@ fn linux_syscall6(
     fifth: u64,
     sixth: u64,
 ) -> u64 {
+    let number = aarch64_syscall_number(number);
     let result: u64;
     unsafe {
         asm!(

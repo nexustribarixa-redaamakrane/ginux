@@ -29,6 +29,24 @@ const SYS_GETTID: u64 = 178;
 const SYS_BRK: u64 = 214;
 const SYS_MMAP: u64 = 222;
 const SYS_GETRANDOM: u64 = 278;
+const SYS_DUP: u64 = 23;
+const SYS_DUP3: u64 = 24;
+const SYS_FCNTL: u64 = 25;
+const SYS_PSELECT6: u64 = 72;
+const SYS_CLOCK_GETRES: u64 = 114;
+const SYS_SCHED_YIELD: u64 = 124;
+const SYS_TIMES: u64 = 153;
+const SYS_GETPGRP: u64 = 155;
+const SYS_GETPGID: u64 = 156;
+const SYS_GETSID: u64 = 157;
+const SYS_GETGROUPS: u64 = 158;
+const SYS_GETRLIMIT: u64 = 163;
+const SYS_GETTIMEOFDAY: u64 = 169;
+const SYS_GETPPID: u64 = 173;
+const SYS_GETUID: u64 = 174;
+const SYS_GETEUID: u64 = 175;
+const SYS_GETGID: u64 = 176;
+const SYS_GETEGID: u64 = 177;
 
 const ENOENT: u64 = (-2i64) as u64;
 const EBADF: u64 = (-9i64) as u64;
@@ -383,6 +401,90 @@ pub(crate) fn return_to_kernel(frame: &mut ExceptionFrame, status: u64) -> bool 
     true
 }
 
+fn syscall_gettimeofday(pointer: u64) -> u64 {
+    if pointer == 0 {
+        return EFAULT;
+    }
+    let frequency = crate::arch::current::timer::monotonic_frequency().unwrap_or(62_500_000);
+    let counter = crate::arch::current::timer::timestamp_counter();
+    let seconds = counter / frequency;
+    let microseconds = (counter % frequency) * 1_000_000 / frequency;
+    unsafe {
+        core::ptr::write_volatile(pointer as *mut u64, seconds);
+        core::ptr::write_volatile((pointer as *mut u64).add(1), microseconds);
+    }
+    0
+}
+
+fn syscall_getrlimit(_resource: u64, pointer: u64) -> u64 {
+    if pointer == 0 {
+        return EFAULT;
+    }
+    let limit = 1u64 << 20;
+    unsafe {
+        core::ptr::write_volatile(pointer as *mut u64, limit);
+        core::ptr::write_volatile((pointer as *mut u64).add(1), limit);
+    }
+    0
+}
+
+fn syscall_times(pointer: u64) -> u64 {
+    if pointer != 0 {
+        unsafe {
+            core::ptr::write_bytes(pointer as *mut u64, 0, 4);
+        }
+    }
+    let frequency = crate::arch::current::timer::monotonic_frequency().unwrap_or(62_500_000);
+    crate::arch::current::timer::timestamp_counter().saturating_mul(100) / frequency
+}
+
+fn syscall_clock_getres(pointer: u64) -> u64 {
+    if pointer == 0 {
+        return EFAULT;
+    }
+    let frequency = crate::arch::current::timer::monotonic_frequency().unwrap_or(62_500_000);
+    let nanoseconds = 1_000_000_000 / frequency.max(1);
+    unsafe {
+        core::ptr::write_volatile(pointer as *mut u64, 0);
+        core::ptr::write_volatile((pointer as *mut u64).add(1), nanoseconds);
+    }
+    0
+}
+
+fn syscall_dup(fd: u64) -> u64 {
+    unsafe {
+        let table = &mut *core::ptr::addr_of_mut!(FD_TABLE);
+        let Some(entry) = table.get(fd as usize).copied() else {
+            return EBADF;
+        };
+        if entry.kind == FD_FREE {
+            return EBADF;
+        }
+        let Some(duplicate) = table.iter().position(|slot| slot.kind == FD_FREE) else {
+            return EMFILE;
+        };
+        table[duplicate] = entry;
+        duplicate as u64
+    }
+}
+
+fn syscall_dup3(fd: u64, new_fd: u64) -> u64 {
+    if new_fd as usize >= FD_LIMIT {
+        return EBADF;
+    }
+    unsafe {
+        let table = &mut *core::ptr::addr_of_mut!(FD_TABLE);
+        let Some(entry) = table.get(fd as usize).copied() else {
+            return EBADF;
+        };
+        if entry.kind == FD_FREE {
+            return EBADF;
+        }
+        table[new_fd as usize] = entry;
+        new_fd
+    }
+}
+
 pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
     let nr = frame.regs[8];
     let a0 = frame.regs[0];
@@ -391,6 +493,7 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
     let a3 = frame.regs[3];
     let a4 = frame.regs[4];
     let a5 = frame.regs[5];
+    crate::arch::current::cpu::native::trace_syscall(nr, a0, a1);
     let ret = match nr {
         SYS_WRITE => {
             let fd = a0;
@@ -443,6 +546,19 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
         SYS_UNAME => syscall_uname(a0),
         SYS_CLOCK_GETTIME => syscall_clock_gettime(a0, a1),
         SYS_GETRANDOM => syscall_getrandom(a0, a1),
+        SYS_DUP => syscall_dup(a0),
+        SYS_DUP3 => syscall_dup3(a0, a1),
+        SYS_FCNTL => 0,
+        SYS_GETTIMEOFDAY => syscall_gettimeofday(a0),
+        SYS_GETRLIMIT => syscall_getrlimit(a0, a1),
+        SYS_TIMES => syscall_times(a0),
+        SYS_CLOCK_GETRES => syscall_clock_getres(a1),
+        SYS_GETUID | SYS_GETGID | SYS_GETEUID | SYS_GETEGID => 0,
+        SYS_GETPPID => 0,
+        SYS_GETPGRP | SYS_GETPGID | SYS_GETSID => 1,
+        SYS_GETGROUPS => 0,
+        SYS_SCHED_YIELD => 0,
+        SYS_PSELECT6 => 0,
         _ => (-38i64) as u64,
     };
     frame.regs[0] = ret;

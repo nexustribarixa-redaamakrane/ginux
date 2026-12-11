@@ -953,6 +953,58 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
 
     serial_write("ginux: aarch64 bring-up reached idle loop\r\n");
 
+    // Opt-in controller probe (Gate 80): with INIT.RUN present on the test
+    // disk, enter the embedded init payload at EL0 from the measured root.
+    // The normal smoke does not create the file.
+    {
+        static mut RUN_PROBE: [u8; 4096] = [0; 4096];
+        let requested = unsafe {
+            arch::current::pci::load_file_from_fat_disk(
+                b"INIT    RUN",
+                &mut *core::ptr::addr_of_mut!(RUN_PROBE),
+            )
+        };
+        if requested.is_some() {
+            unsafe { arch::current::paging::set_user_block(1, true); }
+            let bytes = unsafe {
+                core::slice::from_raw_parts(
+                    boot_info.controller_runtime,
+                    boot_info.controller_runtime_size,
+                )
+            };
+            match arch::current::cpu::user_elf::load_measured_tool(bytes) {
+                Some((root, entry)) => {
+                    let stack = arch::current::cpu::user_elf::build_startup_stack(
+                        &[b"/sbin/init"],
+                        &[b"GINUX=1"],
+                        0x6fff_0000,
+                    )
+                    .unwrap_or(0);
+                    if stack != 0 && arch::current::paging::activate_user_root(root) {
+                        arch::current::cpu::linux_syscall::reset_user_memory();
+                        arch::current::cpu::native::reset();
+                        arch::current::cpu::native::set_console_capability(1);
+                        arch::current::cpu::native::set_host_manage_capability(2);
+                        arch::current::cpu::native::set_syscall_trace(true);
+                        let status =
+                            arch::current::cpu::architecture::enter_el0_test(entry, stack);
+                        arch::current::cpu::native::set_syscall_trace(false);
+                        let _ = arch::current::paging::activate_user_root(
+                            arch::current::paging::kernel_root_address(),
+                        );
+                        serial_write("ginux: aarch64 init probe exit=");
+                        serial_write_u64(status);
+                        serial_write("\r\n");
+                    } else {
+                        serial_write("ginux: aarch64 init probe setup FAIL\r\n");
+                    }
+                }
+                None => serial_write("ginux: aarch64 init probe load FAIL\r\n"),
+            }
+            unsafe { arch::current::paging::set_user_block(1, false); }
+        }
+    }
+
     // Host power control: the final native tool requests shutdown, which
     // must power the machine off through PSCI.
     {
