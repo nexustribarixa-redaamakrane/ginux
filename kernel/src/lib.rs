@@ -985,9 +985,33 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
                         arch::current::cpu::native::reset();
                         arch::current::cpu::native::set_console_capability(1);
                         arch::current::cpu::native::set_host_manage_capability(2);
+                        arch::current::cpu::linux_syscall::set_realtime_epoch(boot_info.unix_time);
                         arch::current::cpu::native::set_syscall_trace(true);
+                        let display = arch::current::cpu::native::display_address();
+                        let display_end =
+                            display + arch::current::cpu::native::display_length();
+                        let display_mapped = arch::current::paging::set_user_static_range(
+                            display,
+                            display_end,
+                            true,
+                        );
+                        serial_write("ginux: aarch64 init display addr=");
+                        serial_write_u64(display);
+                        serial_write(" end=");
+                        serial_write_u64(display_end);
+                        serial_write(" mapped=");
+                        serial_write_u64(if display_mapped { 1 } else { 0 });
+                        serial_write("\r\n");
                         let status =
                             arch::current::cpu::architecture::enter_el0_test(entry, stack);
+                        let _ = arch::current::paging::set_user_static_range(
+                            display,
+                            display_end,
+                            false,
+                        );
+                        serial_write("ginux: aarch64 init display mapped=");
+                        serial_write_u64(if display_mapped { 1 } else { 0 });
+                        serial_write("\r\n");
                         arch::current::cpu::native::set_syscall_trace(false);
                         let _ = arch::current::paging::activate_user_root(
                             arch::current::paging::kernel_root_address(),

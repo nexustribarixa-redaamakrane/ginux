@@ -16,6 +16,26 @@ const NATIVE_CONTROL_DESCRIPTOR_OPERATION: u64 = 10;
 const NATIVE_CONTROL_DISCOVERY_OPERATION: u64 = 0;
 const NATIVE_HOST_INSPECT_OPERATION: u64 = 32;
 const NATIVE_DOMAIN_CONTROL_OPERATION: u64 = 33;
+const NATIVE_DISPLAY_OPERATION: u64 = 40;
+const NATIVE_INPUT_OPERATION: u64 = 41;
+const DISPLAY_WIDTH: u32 = 1024;
+const DISPLAY_HEIGHT: u32 = 768;
+const DISPLAY_FORMAT: u32 = 1;
+
+/// Memory-backed display surface: the controller's display ABI works, there is
+/// just no physical scanout on the headless bring-up target.
+#[repr(C, align(4096))]
+struct DisplayBuffer([u8; DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 4]);
+static mut DISPLAY_BUFFER: DisplayBuffer =
+    DisplayBuffer([0; DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 4]);
+
+pub(crate) fn display_address() -> u64 {
+    unsafe { core::ptr::addr_of!(DISPLAY_BUFFER) as u64 }
+}
+
+pub(crate) fn display_length() -> u64 {
+    core::mem::size_of::<DisplayBuffer>() as u64
+}
 const NATIVE_DOMAIN_SPAWN_TOOL: u64 = 17;
 const NATIVE_DOMAIN_SPAWN_TOOL_QUERY: u64 = 18;
 const NATIVE_DOMAIN_HOST_SHUTDOWN: u64 = 4;
@@ -162,7 +182,9 @@ pub(crate) fn capability_for_descriptor(descriptor: u64) -> Option<u64> {
             let capability = CONSOLE_CAPABILITY.load(Ordering::Acquire);
             (capability != 0).then_some(capability)
         }
-        3 => {
+        3 | 4 | 5 | 6 | 7 => {
+            // Bring-up: one sealed-envelope capability stands in for the
+            // controller's host/root/network/display/input descriptors.
             let capability = HOST_MANAGE_CAPABILITY.load(Ordering::Acquire);
             (capability != 0).then_some(capability)
         }
@@ -214,6 +236,8 @@ pub(crate) fn dispatch_ioctl(
         }
         NATIVE_HOST_INSPECT_OPERATION => Some(host_inspect(capability, first)),
         NATIVE_DOMAIN_CONTROL_OPERATION => Some(domain_control(capability, first)),
+        NATIVE_DISPLAY_OPERATION => Some(display(capability, first)),
+        NATIVE_INPUT_OPERATION => Some(input(capability, first)),
         _ => Some(NATIVE_CALL_FAILED),
     }
 }
@@ -285,6 +309,78 @@ fn host_inspect(capability: u64, request_address: u64) -> u64 {
     u64::from(ginux_native_abi::NATIVE_HOST_INSPECT_RECORD_SIZE)
 }
 
+fn display(capability: u64, request_address: u64) -> u64 {
+    if capability == 0
+        || capability != HOST_MANAGE_CAPABILITY.load(Ordering::Acquire)
+        || request_address == 0
+    {
+        return NATIVE_CALL_FAILED;
+    }
+    let request = request_address as *mut ginux_native_abi::NativeDisplayRequestV0;
+    let mut value = unsafe { core::ptr::read_unaligned(request) };
+    if value.size != ginux_native_abi::NativeDisplayRequestV0::SIZE || value.version != 0 {
+        return NATIVE_CALL_FAILED;
+    }
+    let pixels = unsafe {
+        core::slice::from_raw_parts_mut(
+            display_address() as *mut u32,
+            (DISPLAY_WIDTH * DISPLAY_HEIGHT) as usize,
+        )
+    };
+    match value.command {
+        ginux_native_abi::NATIVE_DISPLAY_QUERY => {
+            value.width = DISPLAY_WIDTH;
+            value.height = DISPLAY_HEIGHT;
+            value.stride = DISPLAY_WIDTH;
+            value.format = DISPLAY_FORMAT;
+            value.x = 0;
+            value.y = 0;
+            value.color = 0;
+            unsafe { core::ptr::write_unaligned(request, value) };
+            u64::from(ginux_native_abi::NativeDisplayRequestV0::SIZE)
+        }
+        ginux_native_abi::NATIVE_DISPLAY_MAP => display_address(),
+        ginux_native_abi::NATIVE_DISPLAY_RESET => {
+            pixels.fill(0);
+            1
+        }
+        ginux_native_abi::NATIVE_DISPLAY_WRITE_PIXEL => {
+            if value.x < DISPLAY_WIDTH && value.y < DISPLAY_HEIGHT {
+                pixels[(value.y * DISPLAY_WIDTH + value.x) as usize] = value.color;
+                1
+            } else {
+                NATIVE_CALL_FAILED
+            }
+        }
+        ginux_native_abi::NATIVE_DISPLAY_FILL_RECT => {
+            for row in value.y..value.y.saturating_add(value.height).min(DISPLAY_HEIGHT) {
+                for column in value.x..value.x.saturating_add(value.width).min(DISPLAY_WIDTH) {
+                    pixels[(row * DISPLAY_WIDTH + column) as usize] = value.color;
+                }
+            }
+            1
+        }
+        _ => NATIVE_CALL_FAILED,
+    }
+}
+
+fn input(capability: u64, event_address: u64) -> u64 {
+    if capability == 0
+        || capability != HOST_MANAGE_CAPABILITY.load(Ordering::Acquire)
+        || event_address == 0
+    {
+        return NATIVE_CALL_FAILED;
+    }
+    let event = ginux_native_abi::NativeInputEventV0::EMPTY;
+    unsafe {
+        core::ptr::write_unaligned(
+            event_address as *mut ginux_native_abi::NativeInputEventV0,
+            event,
+        );
+    }
+    0 // no pending input event
+}
+
 fn domain_control(capability: u64, operation: u64) -> u64 {
     if capability == 0 || capability != HOST_MANAGE_CAPABILITY.load(Ordering::Acquire) {
         return NATIVE_CALL_FAILED;
@@ -314,6 +410,8 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
         }
         NATIVE_HOST_INSPECT_OPERATION => host_inspect(capability, first),
         NATIVE_DOMAIN_CONTROL_OPERATION => domain_control(capability, first),
+        NATIVE_DISPLAY_OPERATION => display(capability, first),
+        NATIVE_INPUT_OPERATION => input(capability, first),
         NATIVE_SERVICE_EXIT_OPERATION => {
             EXIT_STATUS.store(first, Ordering::Release);
             if super::linux_syscall::return_to_kernel(frame, first) {

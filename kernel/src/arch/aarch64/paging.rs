@@ -43,7 +43,7 @@ static mut L2_ID_2: PageTable = PageTable::empty(); // 2GB..3GB identity (RAM)
 static mut L2_HIGH_2: PageTable = PageTable::empty(); // 2GB..3GB direct map
 static mut L1_ID_1: PageTable = PageTable::empty(); // 512GB..1TB identity (PCIe high MMIO)
 static mut L2_ID_3: PageTable = PageTable::empty(); // 3GB..4GB identity when the image is split
-const MAX_IMAGE_L3: usize = 8;
+const MAX_IMAGE_L3: usize = 16;
 static mut L3_ID_IMAGE: [PageTable; MAX_IMAGE_L3] = [PageTable::empty(); MAX_IMAGE_L3];
 static IMAGE_L3_FIRST_2MB: AtomicU64 = AtomicU64::new(0);
 static IMAGE_L3_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -739,6 +739,48 @@ pub(crate) unsafe fn map_measured_tool(buffer: u64, length: usize) -> Option<u64
     clean_table(&space.l2);
     clean_table(&space.l3);
     Some(table_addr(&space.l0))
+}
+
+/// Grants or revokes EL0 access to a range of the kernel image's 4KB pages
+/// (used for the memory-backed display surface during an init run).
+pub(crate) fn set_user_static_range(start: u64, end: u64, user: bool) -> bool {
+    if !IMAGE_WX_ACTIVE.load(Ordering::Acquire) || end <= start {
+        return false;
+    }
+    let first = IMAGE_L3_FIRST_2MB.load(Ordering::Acquire);
+    let count = IMAGE_L3_COUNT.load(Ordering::Acquire);
+    let mut address = start & !((PAGE_SIZE as u64) - 1);
+    while address < end {
+        let index = (address >> 21).wrapping_sub(first);
+        if index >= count {
+            return false;
+        }
+        let l3 = unsafe { &mut *core::ptr::addr_of_mut!(L3_ID_IMAGE[index as usize]) };
+        let page = ((address & 0x1f_ffff) >> 12) as usize;
+        let mut entry = l3.0[page];
+        if entry & (PTE_VALID | PTE_TABLE) != (PTE_VALID | PTE_TABLE) {
+            return false;
+        }
+        if user {
+            entry |= 1 << 6;
+            entry &= !PTE_UXN;
+        } else {
+            entry &= !(1 << 6);
+            entry |= PTE_UXN;
+        }
+        l3.0[page] = entry;
+        address += PAGE_SIZE as u64;
+    }
+    unsafe {
+        core::arch::asm!(
+            "dsb ishst",
+            "tlbi vmalle1",
+            "dsb ish",
+            "isb",
+            options(nostack, preserves_flags)
+        );
+    }
+    true
 }
 
 /// Recovers from an expected data abort so a read-only-page write can be
