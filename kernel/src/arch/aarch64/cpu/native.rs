@@ -55,7 +55,7 @@ pub(crate) fn set_syscall_trace(enabled: bool) {
 }
 
 /// Bounded diagnostic trace for the opt-in controller probe.
-pub(crate) fn trace_syscall(number: u64, first: u64, second: u64) {
+pub(crate) fn trace_syscall(number: u64, first: u64, second: u64, fifth: u64) {
     if !SYSCALL_TRACE.load(Ordering::Acquire) {
         return;
     }
@@ -67,6 +67,8 @@ pub(crate) fn trace_syscall(number: u64, first: u64, second: u64) {
         crate::serial_write_u64(first);
         crate::serial_write(" a1=");
         crate::serial_write_u64(second);
+        crate::serial_write(" a4=");
+        crate::serial_write_u64(fifth);
         crate::serial_write("\r\n");
     }
 }

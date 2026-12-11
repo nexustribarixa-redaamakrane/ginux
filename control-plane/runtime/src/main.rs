@@ -3356,6 +3356,7 @@ fn aarch64_syscall_number(number: u64) -> u64 {
         1 => 64,   // write
         3 => 57,   // close
         16 => 29,  // ioctl
+        23 => 72,  // select -> pselect6 (same leading arguments)
         24 => 124, // sched_yield
         32 => 23,  // dup
         39 => 172, // getpid

@@ -1036,7 +1036,7 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
     let a3 = frame.regs[3];
     let a4 = frame.regs[4];
     let a5 = frame.regs[5];
-    crate::arch::current::cpu::native::trace_syscall(nr, a0, a1);
+    crate::arch::current::cpu::native::trace_syscall(nr, a0, a1, a4);
     let ret = match nr {
         SYS_WRITE => {
             if a0 == 1 || a0 == 2 {
