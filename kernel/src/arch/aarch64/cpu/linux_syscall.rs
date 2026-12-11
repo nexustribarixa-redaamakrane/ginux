@@ -32,6 +32,7 @@ const SYS_GETRANDOM: u64 = 278;
 const SYS_DUP: u64 = 23;
 const SYS_DUP3: u64 = 24;
 const SYS_FCNTL: u64 = 25;
+const SYS_PIPE2: u64 = 59;
 const SYS_PSELECT6: u64 = 72;
 const SYS_CLOCK_GETRES: u64 = 114;
 const SYS_SCHED_YIELD: u64 = 124;
@@ -57,13 +58,53 @@ const EINVAL: u64 = (-22i64) as u64;
 const ENOMEM: u64 = (-12i64) as u64;
 const EMFILE: u64 = (-24i64) as u64;
 
-const FD_LIMIT: usize = 8;
+const FD_LIMIT: usize = 1024;
 const FILE_SLOT_LIMIT: usize = 4;
 const FILE_SLOT_CAPACITY: usize = 8192;
 
 const FD_FREE: u8 = 0;
 const FD_CONSOLE: u8 = 1;
 const FD_FILE: u8 = 2;
+const FD_PIPE_READ: u8 = 3;
+const FD_PIPE_WRITE: u8 = 4;
+
+const O_WRONLY: u32 = 1;
+const O_NONBLOCK: u32 = 0x800;
+const O_CLOEXEC: u32 = 0x80000;
+const FD_CLOEXEC: u32 = 1;
+const F_GETFD: u64 = 1;
+const F_SETFD: u64 = 2;
+const F_GETFL: u64 = 3;
+const F_SETFL: u64 = 4;
+const FIONREAD: u64 = 0x541b;
+const EAGAIN: u64 = (-11i64) as u64;
+const EPIPE: u64 = (-32i64) as u64;
+
+const PIPE_LIMIT: usize = 4;
+const PIPE_CAPACITY: usize = 256;
+
+#[derive(Clone, Copy)]
+struct Pipe {
+    buffer: [u8; PIPE_CAPACITY],
+    read: usize,
+    write: usize,
+    count: usize,
+    read_flags: u32,
+    write_flags: u32,
+    used: bool,
+}
+
+const PIPE_EMPTY: Pipe = Pipe {
+    buffer: [0; PIPE_CAPACITY],
+    read: 0,
+    write: 0,
+    count: 0,
+    read_flags: 0,
+    write_flags: 0,
+    used: false,
+};
+
+static mut PIPES: [Pipe; PIPE_LIMIT] = [PIPE_EMPTY; PIPE_LIMIT];
 
 #[derive(Clone, Copy)]
 struct FdEntry {
@@ -106,14 +147,16 @@ pub(crate) fn reset_user_memory() {
         for entry in table.iter_mut() {
             *entry = FD_ENTRY_FREE;
         }
-        // stdin/stdout/stderr share the console path.
-        for index in 0..3 {
+        // Descriptors 0-7 are the host process's fixed console/control set,
+        // so pipes and files are allocated above them (as on x86_64).
+        for index in 0..8 {
             table[index] = FdEntry {
                 kind: FD_CONSOLE,
                 slot: index,
                 offset: 0,
             };
         }
+        *core::ptr::addr_of_mut!(PIPES) = [PIPE_EMPTY; PIPE_LIMIT];
     }
 }
 
@@ -208,17 +251,23 @@ fn syscall_openat(path_pointer: u64) -> u64 {
 }
 
 fn syscall_read(fd: u64, buffer: u64, count: u64) -> u64 {
-    if buffer == 0 {
-        return EFAULT;
-    }
     unsafe {
-        let table = &mut *core::ptr::addr_of_mut!(FD_TABLE);
-        let Some(entry) = table.get_mut(fd as usize) else {
+        let Some(entry) = (*core::ptr::addr_of!(FD_TABLE))
+            .get(fd as usize)
+            .copied()
+        else {
             return EBADF;
         };
         match entry.kind {
             FD_CONSOLE => 0, // no console input in bring-up
+            FD_PIPE_READ => syscall_pipe_read(entry.slot, buffer, count),
+            FD_PIPE_WRITE => EBADF,
             FD_FILE => {
+                if buffer < 4096 && count != 0 {
+                    return EFAULT;
+                }
+                let table = &mut *core::ptr::addr_of_mut!(FD_TABLE);
+                let entry = &mut table[fd as usize];
                 let lengths = &*core::ptr::addr_of!(FILE_LENGTH);
                 let available = lengths[entry.slot].saturating_sub(entry.offset);
                 let copied = core::cmp::min(available, count as usize);
@@ -244,8 +293,12 @@ fn syscall_close(fd: u64) -> u64 {
         if entry.kind == FD_FREE {
             return EBADF;
         }
-        if fd > 2 {
+        let (slot, kind) = (entry.slot, entry.kind);
+        if fd > 7 {
             *entry = FD_ENTRY_FREE;
+        }
+        if kind == FD_PIPE_READ || kind == FD_PIPE_WRITE {
+            release_pipe_if_unused(slot);
         }
         0
     }
@@ -568,7 +621,10 @@ fn syscall_dup(fd: u64) -> u64 {
     }
 }
 
-fn syscall_dup3(fd: u64, new_fd: u64) -> u64 {
+fn syscall_dup3(fd: u64, new_fd: u64, flags: u64) -> u64 {
+    if flags & !(O_CLOEXEC as u64) != 0 || fd == new_fd {
+        return EINVAL;
+    }
     if new_fd as usize >= FD_LIMIT {
         return EBADF;
     }
@@ -580,9 +636,396 @@ fn syscall_dup3(fd: u64, new_fd: u64) -> u64 {
         if entry.kind == FD_FREE {
             return EBADF;
         }
-        table[new_fd as usize] = entry;
+        let replaced = table[new_fd as usize];
+        table[new_fd as usize] = FdEntry {
+            kind: entry.kind,
+            slot: entry.slot,
+            offset: usize::from(flags & O_CLOEXEC as u64 != 0),
+        };
+        if replaced.kind == FD_PIPE_READ || replaced.kind == FD_PIPE_WRITE {
+            release_pipe_if_unused(replaced.slot);
+        }
         new_fd
     }
+}
+
+/// x86-numbered `dup2(2)` compatibility entry (AArch64 has no `dup2`).
+fn syscall_dup2(fd: u64, new_fd: u64) -> u64 {
+    if new_fd as usize >= FD_LIMIT {
+        return EBADF;
+    }
+    if fd == new_fd {
+        return match unsafe { (*core::ptr::addr_of!(FD_TABLE)).get(fd as usize) } {
+            Some(entry) if entry.kind != FD_FREE => fd,
+            _ => EBADF,
+        };
+    }
+    syscall_dup3(fd, new_fd, 0)
+}
+
+fn pipe_end_open(slot: usize, kind: u8) -> bool {
+    let table = unsafe { &*core::ptr::addr_of!(FD_TABLE) };
+    table
+        .iter()
+        .any(|entry| entry.kind == kind && entry.slot == slot)
+}
+
+fn release_pipe_if_unused(slot: usize) {
+    if slot < PIPE_LIMIT && !pipe_end_open(slot, FD_PIPE_READ) && !pipe_end_open(slot, FD_PIPE_WRITE)
+    {
+        unsafe {
+            (*core::ptr::addr_of_mut!(PIPES))[slot] = PIPE_EMPTY;
+        }
+    }
+}
+
+fn syscall_pipe2(descriptors: u64, flags: u64) -> u64 {
+    let flags = flags as u32;
+    if flags & !(O_NONBLOCK | O_CLOEXEC) != 0 {
+        return EINVAL;
+    }
+    if descriptors < 4096 {
+        return EFAULT;
+    }
+    unsafe {
+        let pipes = &mut *core::ptr::addr_of_mut!(PIPES);
+        let Some(slot) = pipes.iter().position(|pipe| !pipe.used) else {
+            return EMFILE;
+        };
+        let table = &mut *core::ptr::addr_of_mut!(FD_TABLE);
+        let Some(reader) = table.iter().position(|entry| entry.kind == FD_FREE) else {
+            return EMFILE;
+        };
+        let Some(writer) = table
+            .iter()
+            .enumerate()
+            .position(|(index, entry)| entry.kind == FD_FREE && index != reader)
+        else {
+            return EMFILE;
+        };
+        pipes[slot] = Pipe {
+            used: true,
+            read_flags: flags & O_NONBLOCK,
+            write_flags: flags & O_NONBLOCK,
+            ..PIPE_EMPTY
+        };
+        let cloexec = (flags & O_CLOEXEC) as usize;
+        table[reader] = FdEntry { kind: FD_PIPE_READ, slot, offset: cloexec };
+        table[writer] = FdEntry { kind: FD_PIPE_WRITE, slot, offset: cloexec };
+        core::ptr::write_volatile(descriptors as *mut i32, reader as i32);
+        core::ptr::write_volatile((descriptors as *mut i32).add(1), writer as i32);
+    }
+    0
+}
+
+fn syscall_pipe_read(slot: usize, address: u64, length: u64) -> u64 {
+    if length == 0 {
+        return 0;
+    }
+    if address < 4096 {
+        return EFAULT;
+    }
+    unsafe {
+        let pipe = &mut (*core::ptr::addr_of_mut!(PIPES))[slot];
+        if pipe.count == 0 {
+            if !pipe_end_open(slot, FD_PIPE_WRITE) {
+                return 0; // EOF
+            }
+            if pipe.read_flags & O_NONBLOCK != 0 {
+                return EAGAIN;
+            }
+            return 0;
+        }
+        let copied = core::cmp::min(length as usize, pipe.count);
+        for index in 0..copied {
+            let byte = pipe.buffer[pipe.read];
+            pipe.read = (pipe.read + 1) % PIPE_CAPACITY;
+            pipe.count -= 1;
+            core::ptr::write_volatile((address as usize + index) as *mut u8, byte);
+        }
+        copied as u64
+    }
+}
+
+fn syscall_pipe_write(slot: usize, address: u64, length: u64) -> u64 {
+    if length == 0 {
+        return 0;
+    }
+    if address < 4096 {
+        return EFAULT;
+    }
+    if !pipe_end_open(slot, FD_PIPE_READ) {
+        return EPIPE;
+    }
+    unsafe {
+        let pipe = &mut (*core::ptr::addr_of_mut!(PIPES))[slot];
+        let mut written = 0usize;
+        while written < length as usize && pipe.count < PIPE_CAPACITY {
+            let byte = core::ptr::read_volatile((address as usize + written) as *const u8);
+            pipe.buffer[pipe.write] = byte;
+            pipe.write = (pipe.write + 1) % PIPE_CAPACITY;
+            pipe.count += 1;
+            written += 1;
+        }
+        if written == 0 && pipe.write_flags & O_NONBLOCK != 0 {
+            return EAGAIN;
+        }
+        written as u64
+    }
+}
+
+fn syscall_fcntl(fd: u64, command: u64, argument: u64) -> u64 {
+    unsafe {
+        let table = &mut *core::ptr::addr_of_mut!(FD_TABLE);
+        let Some(entry) = table.get_mut(fd as usize) else {
+            return EBADF;
+        };
+        if entry.kind == FD_FREE {
+            return EBADF;
+        }
+        match command {
+            F_GETFD => u64::from(entry.offset as u32 & FD_CLOEXEC),
+            F_SETFD => {
+                entry.offset = (argument as u32 & FD_CLOEXEC) as usize;
+                0
+            }
+            F_GETFL => {
+                let access = match entry.kind {
+                    FD_PIPE_WRITE => u64::from(O_WRONLY),
+                    _ => 0,
+                };
+                let pipe = &(*core::ptr::addr_of!(PIPES))[entry.slot];
+                let nonblock = match entry.kind {
+                    FD_PIPE_READ => pipe.read_flags,
+                    FD_PIPE_WRITE => pipe.write_flags,
+                    _ => 0,
+                };
+                access | u64::from(nonblock & O_NONBLOCK)
+            }
+            F_SETFL => {
+                let flags = argument as u32 & O_NONBLOCK;
+                if entry.slot < PIPE_LIMIT {
+                    let pipe = &mut (*core::ptr::addr_of_mut!(PIPES))[entry.slot];
+                    match entry.kind {
+                        FD_PIPE_READ => pipe.read_flags = flags,
+                        FD_PIPE_WRITE => pipe.write_flags = flags,
+                        _ => {}
+                    }
+                }
+                0
+            }
+            _ => EINVAL,
+        }
+    }
+}
+
+const POLLIN: i16 = 0x1;
+const POLLOUT: i16 = 0x4;
+const POLLERR: i16 = 0x8;
+const POLLHUP: i16 = 0x10;
+const POLLNVAL: i16 = 0x20;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct PollFd {
+    descriptor: i32,
+    events: i16,
+    returned: i16,
+}
+
+/// x86-numbered `poll(2)` compatibility entry.
+fn syscall_poll(fds: u64, count: u64, _timeout: u64) -> u64 {
+    if count > 64 {
+        return EINVAL;
+    }
+    if count == 0 {
+        return 0;
+    }
+    if fds < 4096 {
+        return EFAULT;
+    }
+    let entries =
+        unsafe { core::slice::from_raw_parts_mut(fds as *mut PollFd, count as usize) };
+    let mut ready = 0u64;
+    for entry in entries.iter_mut() {
+        entry.returned = 0;
+        if entry.descriptor < 0 {
+            continue;
+        }
+        let descriptor = entry.descriptor as u64;
+        let Some(fd) = (unsafe { (*core::ptr::addr_of!(FD_TABLE)).get(descriptor as usize).copied() })
+        else {
+            entry.returned = POLLNVAL;
+            ready += 1;
+            continue;
+        };
+        match fd.kind {
+            FD_FREE => entry.returned = POLLNVAL,
+            FD_CONSOLE => entry.returned = POLLOUT,
+            FD_FILE => entry.returned = POLLIN,
+            FD_PIPE_READ => unsafe {
+                let pipe = &(*core::ptr::addr_of!(PIPES))[fd.slot];
+                if pipe.count > 0 {
+                    entry.returned |= POLLIN;
+                }
+                if !pipe_end_open(fd.slot, FD_PIPE_WRITE) {
+                    entry.returned |= POLLHUP;
+                }
+            },
+            FD_PIPE_WRITE => unsafe {
+                if pipe_end_open(fd.slot, FD_PIPE_READ) {
+                    entry.returned |= POLLOUT;
+                } else {
+                    entry.returned |= POLLERR | POLLHUP;
+                }
+            },
+            _ => entry.returned = POLLNVAL,
+        }
+        entry.returned &= entry.events | POLLERR | POLLHUP | POLLNVAL;
+        if entry.returned != 0 {
+            ready += 1;
+        }
+    }
+    ready
+}
+
+fn fd_ready(fd: usize, for_read: bool, for_write: bool) -> Option<bool> {
+    let entry = unsafe { (*core::ptr::addr_of!(FD_TABLE)).get(fd).copied() }?;
+    if entry.kind == FD_FREE {
+        return None;
+    }
+    Some(match entry.kind {
+        FD_PIPE_READ => unsafe {
+            let pipe = (*core::ptr::addr_of!(PIPES))[entry.slot];
+            for_read && (pipe.count > 0 || !pipe_end_open(entry.slot, FD_PIPE_WRITE))
+        },
+        FD_PIPE_WRITE => unsafe { for_write && pipe_end_open(entry.slot, FD_PIPE_READ) },
+        FD_CONSOLE => for_write,
+        FD_FILE => for_read,
+        _ => false,
+    })
+}
+
+fn select_sets(nfds: u64, readfds: u64, writefds: u64, exceptfds: u64) -> u64 {
+    let words = ((nfds as usize) + 63) / 64;
+    let mut ready = 0u64;
+    for word in 0..words {
+        let base = word * 64;
+        for (address, for_read, for_write) in
+            [(readfds, true, false), (writefds, false, true), (exceptfds, false, false)]
+        {
+            if address == 0 {
+                continue;
+            }
+            let slot = (address as usize + word * 8) as *mut u64;
+            let bits = unsafe { core::ptr::read_volatile(slot) };
+            let mut kept = 0u64;
+            for bit in 0..64 {
+                if bits & (1 << bit) == 0 {
+                    continue;
+                }
+                let fd = base + bit;
+                if fd >= nfds as usize {
+                    continue;
+                }
+                let Some(ready) = fd_ready(fd, for_read, for_write) else {
+                    return EBADF;
+                };
+                if ready {
+                    kept |= 1 << bit;
+                }
+            }
+            unsafe { core::ptr::write_volatile(slot, kept) };
+            ready += u64::from(kept.count_ones());
+        }
+    }
+    ready
+}
+
+/// x86-numbered `select(2)` compatibility entry.
+fn syscall_select(nfds: u64, readfds: u64, writefds: u64, exceptfds: u64, timeval: u64) -> u64 {
+    if nfds > 1024 {
+        return EINVAL;
+    }
+    for address in [readfds, writefds, exceptfds] {
+        if address != 0 && address < 4096 {
+            return EFAULT;
+        }
+    }
+    if timeval != 0 {
+        if timeval < 4096 {
+            return EFAULT;
+        }
+        let seconds = unsafe { core::ptr::read_unaligned(timeval as *const i64) };
+        let microseconds = unsafe { core::ptr::read_unaligned((timeval as *const i64).add(1)) };
+        if seconds < 0 || microseconds < 0 || microseconds >= 1_000_000 {
+            return EINVAL;
+        }
+    }
+    select_sets(nfds, readfds, writefds, exceptfds)
+}
+
+fn syscall_pselect6(
+    nfds: u64,
+    readfds: u64,
+    writefds: u64,
+    exceptfds: u64,
+    timespec: u64,
+    sigmask: u64,
+) -> u64 {
+    if nfds > 1024 {
+        return EINVAL;
+    }
+    for address in [readfds, writefds, exceptfds] {
+        if address != 0 && address < 4096 {
+            return EFAULT;
+        }
+    }
+    if timespec != 0 {
+        if timespec < 4096 {
+            return EFAULT;
+        }
+        let nanoseconds = unsafe { core::ptr::read_unaligned((timespec as *const i64).add(1)) };
+        if nanoseconds < 0 || nanoseconds >= 1_000_000_000 {
+            return EINVAL;
+        }
+    }
+    if sigmask != 0 {
+        if sigmask < 4096 {
+            return EFAULT;
+        }
+        // The kernel sigmask argument is { const sigset_t *ss; size_t ss_len; }.
+        let address = unsafe { core::ptr::read_unaligned(sigmask as *const u64) };
+        let size = unsafe { core::ptr::read_unaligned((sigmask as *const u64).add(1)) };
+        if size != 8 {
+            return EINVAL;
+        }
+        if address != 0 && address < 4096 {
+            return EFAULT;
+        }
+    }
+    select_sets(nfds, readfds, writefds, exceptfds)
+}
+
+fn syscall_fionread(fd: u64, address: u64) -> u64 {
+    if address < 4096 {
+        return EFAULT;
+    }
+    unsafe {
+        let table = &*core::ptr::addr_of!(FD_TABLE);
+        let Some(entry) = table.get(fd as usize) else {
+            return EBADF;
+        };
+        let available = match entry.kind {
+            FD_PIPE_READ => (*core::ptr::addr_of!(PIPES))[entry.slot].count as i32,
+            FD_PIPE_WRITE => 0,
+            FD_CONSOLE => 0,
+            FD_FILE => 0,
+            _ => return EBADF,
+        };
+        core::ptr::write_volatile(address as *mut i32, available);
+    }
+    0
 }
 
 pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
@@ -596,15 +1039,23 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
     crate::arch::current::cpu::native::trace_syscall(nr, a0, a1);
     let ret = match nr {
         SYS_WRITE => {
-            let fd = a0;
-            let ptr = a1 as *const u8;
-            let len = a2 as usize;
-            if (fd == 1 || fd == 2) && !ptr.is_null() && len > 0 && len <= 4096 {
-                let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
-                crate::serial_write_bytes(slice);
-                len as u64
+            if a0 == 1 || a0 == 2 {
+                let ptr = a1 as *const u8;
+                let len = a2 as usize;
+                if !ptr.is_null() && len > 0 && len <= 4096 {
+                    let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
+                    crate::serial_write_bytes(slice);
+                    len as u64
+                } else {
+                    EBADF
+                }
             } else {
-                (-9i64) as u64
+                match unsafe { (*core::ptr::addr_of!(FD_TABLE)).get(a0 as usize).copied() } {
+                    Some(entry) if entry.kind == FD_PIPE_WRITE => {
+                        syscall_pipe_write(entry.slot, a1, a2)
+                    }
+                    _ => EBADF,
+                }
             }
         }
         SYS_EXIT | SYS_EXIT_GROUP => {
@@ -631,6 +1082,7 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
             frame.regs[0] = if crate::scheduler::aarch64_wake_thread(a1) { 1 } else { 0 };
             return;
         }
+        SYS_IOCTL if a1 == FIONREAD => syscall_fionread(a0, a2),
         SYS_IOCTL if a1 == ginux_native_abi::GINUX_CONTROL_IOCTL => {
             match crate::arch::current::cpu::native::dispatch_ioctl(frame, a0, a2) {
                 Some(value) => value,
@@ -646,10 +1098,15 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
         SYS_UNAME => syscall_uname(a0),
         SYS_CLOCK_GETTIME => syscall_clock_gettime(a0, a1),
         201 => syscall_time(a0), // x86-numbered time(2) compatibility
+        7 => syscall_poll(a0, a1, a2), // x86-numbered poll(2) compatibility
+        23 => syscall_select(a0, a1, a2, a3, a4), // x86-numbered select(2)
+        SYS_PSELECT6 => syscall_pselect6(a0, a1, a2, a3, a4, a5),
         SYS_GETRANDOM => syscall_getrandom(a0, a1, a2),
         SYS_DUP => syscall_dup(a0),
-        SYS_DUP3 => syscall_dup3(a0, a1),
-        SYS_FCNTL => 0,
+        SYS_DUP3 => syscall_dup3(a0, a1, a2),
+        SYS_PIPE2 => syscall_pipe2(a0, a1),
+        SYS_FCNTL => syscall_fcntl(a0, a1, a2),
+        33 => syscall_dup2(a0, a1), // x86-numbered dup2 compatibility
         SYS_GETTIMEOFDAY => syscall_gettimeofday(a0),
         SYS_GETRLIMIT => syscall_getrlimit(a0, a1),
         SYS_SYSINFO => syscall_sysinfo(a0),

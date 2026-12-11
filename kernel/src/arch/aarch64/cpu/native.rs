@@ -60,7 +60,7 @@ pub(crate) fn trace_syscall(number: u64, first: u64, second: u64) {
         return;
     }
     let count = SYSCALL_TRACE_COUNT.fetch_add(1, Ordering::Relaxed);
-    if count < 64 {
+    if count < 300 {
         crate::serial_write("trace sys=");
         crate::serial_write_u64(number);
         crate::serial_write(" a0=");
