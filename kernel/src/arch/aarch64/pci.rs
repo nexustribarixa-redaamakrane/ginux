@@ -1233,7 +1233,7 @@ pub(crate) fn virtio_pci_msix_smoke() -> bool {
     }
 
     let mut reads = [false; 2];
-    let mut lpIs = [0u64; 2];
+    let mut lp_is = [0u64; 2];
     for vector in 0..2u16 {
         BLK_MSIX_LPI.store(
             BASE_LPI + vector as u64,
@@ -1245,20 +1245,20 @@ pub(crate) fn virtio_pci_msix_smoke() -> bool {
         };
         let mut data = [0u8; 512];
         reads[vector as usize] = device.read_block(0, &mut data);
-        lpIs[vector as usize] = super::gic::lpi_last();
+        lp_is[vector as usize] = super::gic::lpi_last();
         device.reset();
     }
     let _ = pci.set_msix_enabled(false);
     crate::serial_write("ginux: aarch64 MSI-X vector0 read=");
     crate::serial_write_u64(if reads[0] { 1 } else { 0 });
     crate::serial_write(" lpi=");
-    crate::serial_write_u64(lpIs[0]);
+    crate::serial_write_u64(lp_is[0]);
     crate::serial_write(" vector1 read=");
     crate::serial_write_u64(if reads[1] { 1 } else { 0 });
     crate::serial_write(" lpi=");
-    crate::serial_write_u64(lpIs[1]);
+    crate::serial_write_u64(lp_is[1]);
     crate::serial_write("\r\n");
-    if reads[0] && reads[1] && lpIs[0] == BASE_LPI && lpIs[1] == BASE_LPI + 1 {
+    if reads[0] && reads[1] && lp_is[0] == BASE_LPI && lp_is[1] == BASE_LPI + 1 {
         crate::serial_write("ginux: aarch64 MSI-X LPI OK\r\n");
         true
     } else {
@@ -1468,7 +1468,12 @@ impl VirtioNet {
             core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
             mmio32w(base, 0x050, 0); // notify RX
         }
-        Some(Self { base, queue_size, received: 0, mac })
+        Some(Self {
+            base,
+            queue_size,
+            received: 0,
+            mac,
+        })
     }
 
     /// Sends one Ethernet frame (a 12-byte virtio header is prepended) and
@@ -1520,9 +1525,8 @@ impl VirtioNet {
                         let frame_length =
                             (length - NET_HEADER).min(NET_RX_BUFS[id].len() - NET_HEADER);
                         let copied = frame_length.min(output.len());
-                        output[..copied].copy_from_slice(
-                            &NET_RX_BUFS[id][NET_HEADER..NET_HEADER + copied],
-                        );
+                        output[..copied]
+                            .copy_from_slice(&NET_RX_BUFS[id][NET_HEADER..NET_HEADER + copied]);
                         // Re-post the buffer so RX keeps flowing.
                         let slot = (NET_RX_AVAIL.idx % self.queue_size) as usize;
                         NET_RX_AVAIL.ring[slot] = id as u16;
@@ -1834,7 +1838,14 @@ fn dhcp_exchange(net: &mut VirtioNet, frame: &mut [u8], tx: &mut [u8]) -> Option
 
     let length = build_dhcp(&mut payload, net.mac, 1, None, None);
     let frame_length = build_udp(
-        tx, net.mac, broadcast, [0, 0, 0, 0], [255, 255, 255, 255], 68, 67, &payload[..length],
+        tx,
+        net.mac,
+        broadcast,
+        [0, 0, 0, 0],
+        [255, 255, 255, 255],
+        68,
+        67,
+        &payload[..length],
     )?;
     if !net.transmit(&tx[..frame_length]) {
         return None;
@@ -1854,9 +1865,22 @@ fn dhcp_exchange(net: &mut VirtioNet, frame: &mut [u8], tx: &mut [u8]) -> Option
     }
     let offer = offer?;
 
-    let length = build_dhcp(&mut payload, net.mac, 3, Some(offer.address), Some(offer.server));
+    let length = build_dhcp(
+        &mut payload,
+        net.mac,
+        3,
+        Some(offer.address),
+        Some(offer.server),
+    );
     let frame_length = build_udp(
-        tx, net.mac, broadcast, [0, 0, 0, 0], [255, 255, 255, 255], 68, 67, &payload[..length],
+        tx,
+        net.mac,
+        broadcast,
+        [0, 0, 0, 0],
+        [255, 255, 255, 255],
+        68,
+        67,
+        &payload[..length],
     )?;
     if !net.transmit(&tx[..frame_length]) {
         return None;
@@ -1998,8 +2022,18 @@ fn parse_tcp(frame: &[u8], local_port: u16) -> Option<TcpSegment> {
         return None;
     }
     Some(TcpSegment {
-        sequence: u32::from_be_bytes([frame[tcp + 4], frame[tcp + 5], frame[tcp + 6], frame[tcp + 7]]),
-        acknowledgement: u32::from_be_bytes([frame[tcp + 8], frame[tcp + 9], frame[tcp + 10], frame[tcp + 11]]),
+        sequence: u32::from_be_bytes([
+            frame[tcp + 4],
+            frame[tcp + 5],
+            frame[tcp + 6],
+            frame[tcp + 7],
+        ]),
+        acknowledgement: u32::from_be_bytes([
+            frame[tcp + 8],
+            frame[tcp + 9],
+            frame[tcp + 10],
+            frame[tcp + 11],
+        ]),
         flags: frame[tcp + 13],
         payload_offset: tcp + data_offset,
         payload_length: total_length - header_length - data_offset,
@@ -2022,8 +2056,17 @@ fn tcp_echo_test(
     let payload = b"ginux-tcp";
 
     let Some(length) = build_tcp(
-        tx, mac, gateway_mac, local, remote, local_port, remote_port,
-        initial_sequence, 0, TCP_SYN, &[],
+        tx,
+        mac,
+        gateway_mac,
+        local,
+        remote,
+        local_port,
+        remote_port,
+        initial_sequence,
+        0,
+        TCP_SYN,
+        &[],
     ) else {
         return false;
     };
@@ -2053,16 +2096,34 @@ fn tcp_echo_test(
     let client_sequence = initial_sequence.wrapping_add(1);
 
     let Some(length) = build_tcp(
-        tx, mac, gateway_mac, local, remote, local_port, remote_port,
-        client_sequence, acknowledgement, TCP_ACK, &[],
+        tx,
+        mac,
+        gateway_mac,
+        local,
+        remote,
+        local_port,
+        remote_port,
+        client_sequence,
+        acknowledgement,
+        TCP_ACK,
+        &[],
     ) else {
         return false;
     };
     let _ = net.transmit(&tx[..length]);
 
     let Some(length) = build_tcp(
-        tx, mac, gateway_mac, local, remote, local_port, remote_port,
-        client_sequence, acknowledgement, TCP_PSH | TCP_ACK, payload,
+        tx,
+        mac,
+        gateway_mac,
+        local,
+        remote,
+        local_port,
+        remote_port,
+        client_sequence,
+        acknowledgement,
+        TCP_PSH | TCP_ACK,
+        payload,
     ) else {
         return false;
     };
@@ -2081,8 +2142,17 @@ fn tcp_echo_test(
                     echoed = &frame[start..end] == payload;
                     let next_sequence = client_sequence.wrapping_add(payload.len() as u32);
                     if let Some(length) = build_tcp(
-                        tx, mac, gateway_mac, local, remote, local_port, remote_port,
-                        next_sequence, acknowledgement, TCP_ACK, &[],
+                        tx,
+                        mac,
+                        gateway_mac,
+                        local,
+                        remote,
+                        local_port,
+                        remote_port,
+                        next_sequence,
+                        acknowledgement,
+                        TCP_ACK,
+                        &[],
                     ) {
                         let _ = net.transmit(&tx[..length]);
                     }
@@ -2098,8 +2168,17 @@ fn tcp_echo_test(
     // Close politely; the result only depends on the echoed payload.
     let next_sequence = client_sequence.wrapping_add(payload.len() as u32);
     if let Some(length) = build_tcp(
-        tx, mac, gateway_mac, local, remote, local_port, remote_port,
-        next_sequence, acknowledgement, TCP_FIN | TCP_ACK, &[],
+        tx,
+        mac,
+        gateway_mac,
+        local,
+        remote,
+        local_port,
+        remote_port,
+        next_sequence,
+        acknowledgement,
+        TCP_FIN | TCP_ACK,
+        &[],
     ) {
         let _ = net.transmit(&tx[..length]);
     }
