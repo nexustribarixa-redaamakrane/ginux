@@ -255,39 +255,30 @@ pub unsafe extern "C" fn kernel_entry(boot_info: *const BootInfo) -> ! {
 /// suspended parent before exiting.
 #[cfg(target_arch = "aarch64")]
 unsafe extern "C" fn spawn_loop_entry() -> ! {
-    let mut path = [0u8; 255];
-    let mut path_size = 0usize;
-    let mut text = [0u8; ginux_native_abi::NATIVE_TOOL_MAX_TEXT_SIZE];
-    let mut text_size = 0usize;
-    for _ in 0..400_000_000u32 {
-        if let Some((staged_path, staged_path_size, staged_text, staged_text_size)) =
+    loop {
+        if let Some((path, path_size, text, text_size)) =
             arch::current::cpu::take_tool_spawn_request()
         {
-            path = staged_path;
-            path_size = staged_path_size;
-            text = staged_text;
-            text_size = staged_text_size;
-            break;
+            let succeeded = if path_size != 0 {
+                run_spawn_child(&path[..path_size], &text[..text_size])
+            } else {
+                false
+            };
+            arch::current::cpu::complete_tool_spawn(succeeded);
+            scheduler::aarch64_wake_thread(0x5350_4157);
         }
-        core::hint::spin_loop();
-    }
-    let succeeded = if path_size != 0 {
-        run_spawn_child(&path[..path_size], &text[..text_size])
-    } else {
-        false
-    };
-    arch::current::cpu::complete_tool_spawn(succeeded);
-    scheduler::aarch64_wake_thread(0x5350_4157);
-    core::arch::asm!("svc #0", in("x8") scheduler::A64S_THREAD_EXIT,
-                     lateout("x0") _, options(nostack));
-    loop {
-        core::hint::spin_loop();
+        // Hand the CPU back to the suspended caller after servicing it.
+        core::arch::asm!("svc #0", in("x8") scheduler::A64S_THREAD_YIELD,
+                         lateout("x0") _, options(nostack));
     }
 }
 
 /// Loads and runs the requested measured-root tool at EL0. The bring-up root
 /// currently exposes `native/base-echo` as `ECHO.ELF` on the FAT disk.
 #[cfg(target_arch = "aarch64")]
+static PARENT_ROOT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static mut INIT_LOOP_STACK: [u8; 16 * 1024] = [0; 16 * 1024];
+
 fn run_spawn_child(path: &[u8], text: &[u8]) -> bool {
     let Some(node) = crate::initramfs::published_regular_file_node(path) else {
         return false;
@@ -295,11 +286,12 @@ fn run_spawn_child(path: &[u8], text: &[u8]) -> bool {
     let Some(image) = crate::initramfs::published_file_by_node(node) else {
         return false;
     };
-    let Some((root, entry)) = arch::current::cpu::user_elf::load_measured_tool(image) else {
+    // The child links at 0x200000 like the parent, so it runs in a second root.
+    let Some((root, entry)) = arch::current::cpu::user_elf::load_measured_tool_at(1, image) else {
         return false;
     };
-    let stack = 0x6fff_0000u64;
-    let record_address = 0x6ff0_0000u64;
+    let stack = 0x4ff0_0000u64;
+    let record_address = 0x4fe0_0000u64;
     let record = ginux_native_abi::NativeToolBootV0::new(1, text);
     unsafe {
         core::ptr::write_unaligned(
@@ -314,8 +306,12 @@ fn run_spawn_child(path: &[u8], text: &[u8]) -> bool {
     let saved = arch::current::cpu::linux_syscall::test_return_state();
     let status = arch::current::cpu::architecture::enter_el0_native(entry, stack, record_address);
     arch::current::cpu::linux_syscall::restore_test_return(saved.0, saved.1);
-    let restored =
-        arch::current::paging::activate_user_root(arch::current::paging::kernel_root_address());
+    let parent = PARENT_ROOT.load(core::sync::atomic::Ordering::Acquire);
+    let restored = arch::current::paging::activate_user_root(if parent != 0 {
+        parent
+    } else {
+        arch::current::paging::kernel_root_address()
+    });
     status == 0 && restored
 }
 
@@ -980,6 +976,15 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
                         0x6fff_0000,
                     )
                     .unwrap_or(0);
+                    if stack != 0 {
+                        PARENT_ROOT.store(root, core::sync::atomic::Ordering::Release);
+                        let loop_stack =
+                            unsafe { core::ptr::addr_of!(INIT_LOOP_STACK) as u64 + 16 * 1024 };
+                        scheduler::aarch64_start_spawn_demo(
+                            spawn_loop_entry as usize as u64,
+                            loop_stack,
+                        );
+                    }
                     if stack != 0 && arch::current::paging::activate_user_root(root) {
                         arch::current::cpu::linux_syscall::reset_user_memory();
                         arch::current::cpu::native::reset();

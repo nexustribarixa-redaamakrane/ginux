@@ -2207,6 +2207,8 @@ pub(crate) const A64S_THREAD_EXIT: u64 = 1000;
 pub(crate) const A64S_THREAD_BLOCK: u64 = 1001;
 #[cfg(target_arch = "aarch64")]
 pub(crate) const A64S_THREAD_WAKE: u64 = 1002;
+#[cfg(target_arch = "aarch64")]
+pub(crate) const A64S_THREAD_YIELD: u64 = 1003;
 
 #[cfg(target_arch = "aarch64")]
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -2624,6 +2626,52 @@ pub(crate) fn aarch64_block_current(
             A64S_CPUS[cpu].switches += 1;
         } else if (current as usize) < A64S_MAX_THREADS {
             // Nothing else runnable: keep running rather than deadlock.
+            A64S_THREADS[current as usize].state = A64sState::Running;
+        }
+    }
+    a64s_unlock(flags);
+}
+
+/// Rotates the current thread to the tail of its CPU run queue and switches
+/// to the next runnable thread (used by the managed loop after a spawn).
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_yield_current(
+    frame: &mut crate::arch::current::cpu::architecture::ExceptionFrame,
+) {
+    if !A64S_RUNNING.load(core::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    let flags = a64s_lock();
+    let cpu = crate::arch::current::cpu::current_cpu_index();
+    if cpu >= A64S_MAX_CPUS {
+        a64s_unlock(flags);
+        return;
+    }
+    unsafe {
+        let current = A64S_CPUS[cpu].current;
+        if (current as usize) < A64S_MAX_THREADS {
+            a64s_save_context(current, frame);
+            A64S_THREADS[current as usize].state = A64sState::Runnable;
+            let _ = A64S_CPUS[cpu].push(current);
+        }
+        let mut next = current;
+        loop {
+            match A64S_CPUS[cpu].pop() {
+                Some(id) if A64S_THREADS[id as usize].state == A64sState::Runnable => {
+                    next = id;
+                    break;
+                }
+                Some(_) => continue,
+                None => break,
+            }
+        }
+        if next != current {
+            A64S_THREADS[next as usize].state = A64sState::Running;
+            A64S_CPUS[cpu].current = next;
+            a64s_restore_context(next, frame);
+            A64S_THREADS[next as usize].switches += 1;
+            A64S_CPUS[cpu].switches += 1;
+        } else {
             A64S_THREADS[current as usize].state = A64sState::Running;
         }
     }

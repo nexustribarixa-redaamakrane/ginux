@@ -700,17 +700,18 @@ pub(crate) fn verify_user_root_isolation() -> bool {
 /// Maps `length` bytes of `buffer` at the native tool link address
 /// (`0x200000`) inside the first bring-up user root and returns the root.
 /// The whole image is EL0-executable for this bring-up step.
-pub(crate) unsafe fn map_measured_tool(buffer: u64, length: usize) -> Option<u64> {
+pub(crate) unsafe fn map_measured_tool(index: usize, buffer: u64, length: usize) -> Option<u64> {
     const TOOL_LINK: u64 = 0x0020_0000;
     const TOOL_REGION: usize = 0x0020_0000;
-    if buffer == 0
+    if index >= USER_ROOT_COUNT
+        || buffer == 0
         || !buffer.is_multiple_of(PAGE_SIZE as u64)
         || length == 0
         || length > TOOL_REGION
     {
         return None;
     }
-    let space = unsafe { &mut *core::ptr::addr_of_mut!(USER_ROOTS[0]) };
+    let space = unsafe { &mut *core::ptr::addr_of_mut!(USER_ROOTS[index]) };
     space.l1 = unsafe { *(&*core::ptr::addr_of!(L1_ID)) };
     space.l2 = unsafe { *(&*core::ptr::addr_of!(L2_ID_0)) };
     for page in 0..PAGE_TABLE_ENTRIES {

@@ -1079,6 +1079,10 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
             frame.regs[0] = if crate::scheduler::aarch64_wake_thread(a1) { 1 } else { 0 };
             return;
         }
+        crate::scheduler::A64S_THREAD_YIELD => {
+            crate::scheduler::aarch64_yield_current(frame);
+            return;
+        }
         SYS_IOCTL if a1 == FIONREAD => syscall_fionread(a0, a2),
         SYS_IOCTL if a1 == ginux_native_abi::GINUX_CONTROL_IOCTL => {
             match crate::arch::current::cpu::native::dispatch_ioctl(frame, a0, a2) {

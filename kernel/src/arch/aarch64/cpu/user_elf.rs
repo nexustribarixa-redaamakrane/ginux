@@ -148,11 +148,21 @@ pub(crate) fn load_segments(image: &[u8]) -> Option<u64> {
 
 #[repr(C, align(4096))]
 struct ToolImage([u8; 256 * 1024]);
-static mut TOOL_IMAGE: ToolImage = ToolImage([0; 256 * 1024]);
+// One image buffer per user root so a parent tool keeps its mapping while a
+// child runs in another root.
+static mut TOOL_IMAGES: [ToolImage; 2] = [ToolImage([0; 256 * 1024]), ToolImage([0; 256 * 1024])];
+
+/// Loads a measured-root native tool into the first user root.
+pub(crate) fn load_measured_tool(image: &[u8]) -> Option<(u64, u64)> {
+    load_measured_tool_at(0, image)
+}
 
 /// Loads a measured-root native tool for execution at its `0x200000` link
-/// address in a private root. Returns `(root, entry)`.
-pub(crate) fn load_measured_tool(image: &[u8]) -> Option<(u64, u64)> {
+/// address in the user root `index`. Returns `(root, entry)`.
+pub(crate) fn load_measured_tool_at(index: usize, image: &[u8]) -> Option<(u64, u64)> {
+    if index >= 2 {
+        return None;
+    }
     const TOOL_LINK: u64 = 0x0020_0000;
     if image.get(0..4)? != b"\x7fELF" || image[4] != ELFCLASS64 || image[5] != ELFDATA2LSB {
         return None;
@@ -167,7 +177,7 @@ pub(crate) fn load_measured_tool(image: &[u8]) -> Option<(u64, u64)> {
     if entry < TOOL_LINK || entry >= TOOL_LINK + 0x20_0000 || phnum == 0 || phnum > 16 || phentsize < 56 {
         return None;
     }
-    let buffer = unsafe { core::ptr::addr_of_mut!(TOOL_IMAGE.0) as *mut u8 };
+    let buffer = unsafe { core::ptr::addr_of_mut!(TOOL_IMAGES[index].0) as *mut u8 };
     let capacity = 256 * 1024;
     unsafe { core::ptr::write_bytes(buffer, 0, capacity); }
     for index in 0..phnum {
@@ -190,7 +200,8 @@ pub(crate) fn load_measured_tool(image: &[u8]) -> Option<(u64, u64)> {
             core::ptr::copy_nonoverlapping(image.as_ptr().add(offset), buffer.add(start), filesz);
         }
     }
-    let root = unsafe { crate::arch::current::paging::map_measured_tool(buffer as u64, capacity) }?;
+    let root =
+        unsafe { crate::arch::current::paging::map_measured_tool(index, buffer as u64, capacity) }?;
     Some((root, entry))
 }
 
