@@ -259,7 +259,25 @@ fn syscall_read(fd: u64, buffer: u64, count: u64) -> u64 {
             return EBADF;
         };
         match entry.kind {
-            FD_CONSOLE => 0, // no console input in bring-up
+            FD_CONSOLE => {
+                if fd != 0 || count == 0 {
+                    0
+                } else {
+                    if buffer < 4096 {
+                        return EFAULT;
+                    }
+                    // Blocking single-byte console read from the PL011.
+                    loop {
+                        if let Some(byte) = crate::arch::current::uart::read_byte() {
+                            unsafe {
+                                core::ptr::write_volatile(buffer as *mut u8, byte);
+                            }
+                            break 1u64;
+                        }
+                        core::hint::spin_loop();
+                    }
+                }
+            }
             FD_PIPE_READ => syscall_pipe_read(entry.slot, buffer, count),
             FD_PIPE_WRITE => EBADF,
             FD_FILE => {
@@ -943,28 +961,6 @@ fn select_sets(nfds: u64, readfds: u64, writefds: u64, exceptfds: u64) -> u64 {
 }
 
 /// x86-numbered `select(2)` compatibility entry.
-fn syscall_select(nfds: u64, readfds: u64, writefds: u64, exceptfds: u64, timeval: u64) -> u64 {
-    if nfds > 1024 {
-        return EINVAL;
-    }
-    for address in [readfds, writefds, exceptfds] {
-        if address != 0 && address < 4096 {
-            return EFAULT;
-        }
-    }
-    if timeval != 0 {
-        if timeval < 4096 {
-            return EFAULT;
-        }
-        let seconds = unsafe { core::ptr::read_unaligned(timeval as *const i64) };
-        let microseconds = unsafe { core::ptr::read_unaligned((timeval as *const i64).add(1)) };
-        if seconds < 0 || microseconds < 0 || microseconds >= 1_000_000 {
-            return EINVAL;
-        }
-    }
-    select_sets(nfds, readfds, writefds, exceptfds)
-}
-
 fn syscall_pselect6(
     nfds: u64,
     readfds: u64,
@@ -985,8 +981,9 @@ fn syscall_pselect6(
         if timespec < 4096 {
             return EFAULT;
         }
+        let seconds = unsafe { core::ptr::read_unaligned(timespec as *const i64) };
         let nanoseconds = unsafe { core::ptr::read_unaligned((timespec as *const i64).add(1)) };
-        if nanoseconds < 0 || nanoseconds >= 1_000_000_000 {
+        if seconds < 0 || nanoseconds < 0 || nanoseconds >= 1_000_000_000 {
             return EINVAL;
         }
     }
@@ -1099,7 +1096,6 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
         SYS_CLOCK_GETTIME => syscall_clock_gettime(a0, a1),
         201 => syscall_time(a0), // x86-numbered time(2) compatibility
         7 => syscall_poll(a0, a1, a2), // x86-numbered poll(2) compatibility
-        23 => syscall_select(a0, a1, a2, a3, a4), // x86-numbered select(2)
         SYS_PSELECT6 => syscall_pselect6(a0, a1, a2, a3, a4, a5),
         SYS_GETRANDOM => syscall_getrandom(a0, a1, a2),
         SYS_DUP => syscall_dup(a0),

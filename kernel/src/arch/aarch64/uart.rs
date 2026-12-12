@@ -15,3 +15,14 @@ pub(crate) fn write_str(s: &str) {
         write_byte(b);
     }
 }
+
+/// Reads one byte from the PL011 receive FIFO, or `None` when empty.
+pub(crate) fn read_byte() -> Option<u8> {
+    unsafe {
+        let status = core::ptr::read_volatile((UART0_BASE + 0x18) as *const u32);
+        if status & (1 << 4) != 0 {
+            return None; // RXFE
+        }
+        Some((core::ptr::read_volatile(UART0_BASE as *const u32) & 0xff) as u8)
+    }
+}
