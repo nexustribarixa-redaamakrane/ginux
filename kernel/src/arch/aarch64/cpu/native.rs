@@ -42,6 +42,7 @@ const NATIVE_DOMAIN_HOST_SHUTDOWN: u64 = 4;
 const NATIVE_DOMAIN_HOST_REBOOT: u64 = 16;
 const SPAWN_BLOCK_TOKEN: u64 = 0x5350_4157; // "SPAW"
 
+const NATIVE_CONSOLE_READ_LINE_OPERATION: u64 = 31;
 const NATIVE_ROOT_OPERATION: u64 = 17;
 const NATIVE_ROOT_READ: u64 = 2;
 const NATIVE_ROOT_READ_DIRECTORY: u64 = 3;
@@ -403,6 +404,47 @@ fn host_inspect(capability: u64, request_address: u64) -> u64 {
     u64::from(ginux_native_abi::NATIVE_HOST_INSPECT_RECORD_SIZE)
 }
 
+/// Reads one line from the PL011 into the caller's buffer, echoing input and
+/// handling backspace. Returns the line length without the terminator.
+fn console_read_line(capability: u64, address: u64, capacity: u64) -> u64 {
+    if capability == 0
+        || capability != CONSOLE_CAPABILITY.load(Ordering::Acquire)
+        || address < 4096
+        || capacity == 0
+    {
+        return NATIVE_CALL_FAILED;
+    }
+    let capacity = capacity as usize;
+    let mut length = 0usize;
+    loop {
+        let Some(byte) = crate::arch::current::uart::read_byte() else {
+            core::hint::spin_loop();
+            continue;
+        };
+        match byte {
+            b'\r' | b'\n' => {
+                crate::serial_write_bytes(b"\r\n");
+                break;
+            }
+            0x7f | 0x08 => {
+                if length > 0 {
+                    length -= 1;
+                    crate::serial_write_bytes(b"\x08 \x08");
+                }
+            }
+            _ if length < capacity => {
+                unsafe {
+                    core::ptr::write_volatile((address as usize + length) as *mut u8, byte);
+                }
+                length += 1;
+                crate::serial_write_bytes(&[byte]);
+            }
+            _ => {}
+        }
+    }
+    length as u64
+}
+
 fn display(capability: u64, request_address: u64) -> u64 {
     if capability == 0
         || capability != HOST_MANAGE_CAPABILITY.load(Ordering::Acquire)
@@ -495,6 +537,7 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
     let result = match operation {
         NATIVE_CONTROL_DISCOVERY_OPERATION => crate::control_abi::DISCOVERY_WORD,
         NATIVE_CONSOLE_WRITE_OPERATION => console_write(capability, first, second),
+        NATIVE_CONSOLE_READ_LINE_OPERATION => console_read_line(capability, first, second),
         NATIVE_CONTROL_DESCRIPTOR_OPERATION => write_descriptor(first, second),
         NATIVE_DOMAIN_CONTROL_OPERATION if first == NATIVE_DOMAIN_SPAWN_TOOL => {
             if !stage_spawn(frame, capability, second) {
