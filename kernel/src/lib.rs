@@ -276,25 +276,35 @@ unsafe extern "C" fn spawn_loop_entry() -> ! {
 /// Loads and runs the requested measured-root tool at EL0. The bring-up root
 /// currently exposes `native/base-echo` as `ECHO.ELF` on the FAT disk.
 #[cfg(target_arch = "aarch64")]
-static PARENT_ROOT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static mut INIT_LOOP_STACK: [u8; 16 * 1024] = [0; 16 * 1024];
 
 fn run_spawn_child(path: &[u8], text: &[u8]) -> bool {
+    run_spawn_child_depth(path, text, 1)
+}
+
+/// Runs a measured-root tool at EL0 and recursively services any spawn it
+/// requests, resuming it from its saved frame afterwards (nesting depth is
+/// bounded by the number of user roots).
+fn run_spawn_child_depth(path: &[u8], text: &[u8], depth: usize) -> bool {
     let Some(node) = crate::initramfs::published_regular_file_node(path) else {
         return false;
     };
     let Some(image) = crate::initramfs::published_file_by_node(node) else {
         return false;
     };
-    // The child links at 0x200000 like the parent, so it runs in a second root.
-    let Some((root, entry)) = arch::current::cpu::user_elf::load_measured_tool_at(1, image) else {
+    // Every tool links at 0x200000, so each nesting depth needs its own root
+    // and its own stack/boot-record area.
+    let Some((root, entry)) = arch::current::cpu::user_elf::load_measured_tool_at(depth, image)
+    else {
         return false;
     };
-    let stack = 0x4ff0_0000u64;
-    let record_address = 0x4fe0_0000u64;
-    // Measured-root READ is granted only to tools that need it.
+    let stack = 0x4ff0_0000u64 - depth as u64 * 0x20_0000;
+    let record_address = stack - 0x10_0000;
+    // Second capability per tool: measured-root READ (4) for file tools,
+    // host MANAGE (2) for inspection and the delegating shell.
     let root_grant = match path {
         b"native/base-cat" | b"native/base-ls" | b"native/base-login" => 4,
+        b"native/base-ps" | b"native/base-proc" | b"native/base-shell" => 2,
         _ => 0,
     };
     let record = ginux_native_abi::NativeToolBootV0::new_with_root(1, root_grant, text);
@@ -304,20 +314,56 @@ fn run_spawn_child(path: &[u8], text: &[u8]) -> bool {
             record,
         );
     }
+    let previous_root: u64;
+    unsafe {
+        core::arch::asm!("mrs {}, ttbr0_el1", out(reg) previous_root,
+                         options(nostack, preserves_flags));
+    }
     if !arch::current::paging::activate_user_root(root) {
-        crate::serial_write("ginux: spawn root activate FAIL\r\n");
         return false;
     }
     let saved = arch::current::cpu::linux_syscall::test_return_state();
-    let status = arch::current::cpu::architecture::enter_el0_native(entry, stack, record_address);
+    let mut frame = arch::current::cpu::architecture::ExceptionFrame {
+        regs: [0; 31],
+        sp: 0,
+        elr: entry,
+        spsr: 0x3c0, // EL0t, IRQs masked (native entry)
+        esr: 0,
+        far: 0,
+    };
+    frame.regs[19] = record_address; // boot record, read by the tool entry
+    let mut user_sp = stack;
+    let mut exit_status = arch::current::cpu::native::NESTED_SPAWN_SENTINEL;
+    loop {
+        arch::current::cpu::native::set_nested_depth(depth as u64);
+        let status = arch::current::cpu::architecture::enter_el0_frame(&frame, user_sp);
+        arch::current::cpu::native::set_nested_depth(0);
+        if status != arch::current::cpu::native::NESTED_SPAWN_SENTINEL {
+            exit_status = status;
+            break;
+        }
+        let Some((child_path, child_path_size, child_text, child_text_size)) =
+            arch::current::cpu::take_tool_spawn_request()
+        else {
+            break;
+        };
+        let child_ok = run_spawn_child_depth(
+            &child_path[..child_path_size],
+            &child_text[..child_text_size],
+            depth + 1,
+        );
+        arch::current::cpu::complete_tool_spawn(child_ok);
+        match arch::current::cpu::native::take_nested_frame(depth - 1) {
+            Some((saved_frame, saved_sp)) => {
+                frame = saved_frame;
+                user_sp = saved_sp;
+            }
+            None => break,
+        }
+    }
     arch::current::cpu::linux_syscall::restore_test_return(saved.0, saved.1);
-    let parent = PARENT_ROOT.load(core::sync::atomic::Ordering::Acquire);
-    let restored = arch::current::paging::activate_user_root(if parent != 0 {
-        parent
-    } else {
-        arch::current::paging::kernel_root_address()
-    });
-    status == 0 && restored
+    let restored = arch::current::paging::activate_user_root(previous_root);
+    exit_status == 0 && restored
 }
 
 #[cfg(target_arch = "aarch64")]

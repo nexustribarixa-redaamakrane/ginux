@@ -298,6 +298,44 @@ ginux_aarch64_enter_el0:
     mov x29, xzr
     mov x30, xzr
     eret
+.global ginux_aarch64_enter_el0_frame
+// x0 = saved EL0 ExceptionFrame, x1 = user sp (SP_EL0), x2 = return sp slot
+ginux_aarch64_enter_el0_frame:
+    sub sp, sp, #96
+    stp x19, x20, [sp, #0]
+    stp x21, x22, [sp, #16]
+    stp x23, x24, [sp, #32]
+    stp x25, x26, [sp, #48]
+    stp x27, x28, [sp, #64]
+    stp x29, x30, [sp, #80]
+    mov x19, sp
+    str x19, [x2]
+    msr sp_el0, x1
+    mov x13, x0
+    ldr x14, [x13, #(32 * 8)]
+    ldr x15, [x13, #(33 * 8)]
+    msr elr_el1, x14
+    msr spsr_el1, x15
+    ldp x0, x1, [x13, #0]
+    ldp x2, x3, [x13, #16]
+    ldp x4, x5, [x13, #32]
+    ldp x6, x7, [x13, #48]
+    ldp x8, x9, [x13, #64]
+    ldp x10, x11, [x13, #80]
+    ldr x12, [x13, #(12 * 8)]
+    ldr x14, [x13, #(14 * 8)]
+    ldr x15, [x13, #(15 * 8)]
+    ldr x16, [x13, #(16 * 8)]
+    ldr x17, [x13, #(17 * 8)]
+    ldr x18, [x13, #(18 * 8)]
+    ldp x19, x20, [x13, #(19 * 8)]
+    ldp x21, x22, [x13, #(21 * 8)]
+    ldp x23, x24, [x13, #(23 * 8)]
+    ldp x25, x26, [x13, #(25 * 8)]
+    ldp x27, x28, [x13, #(27 * 8)]
+    ldp x29, x30, [x13, #(29 * 8)]
+    ldr x13, [x13, #(13 * 8)]
+    eret
 .global ginux_aarch64_user_test_return
 ginux_aarch64_user_test_return:
     // Returned from SVC exit; x0 has exit code
@@ -322,6 +360,17 @@ extern "C" {
         boot_record: u64,
     ) -> u64;
     fn ginux_aarch64_user_test_return();
+    fn ginux_aarch64_enter_el0_frame(
+        frame: *const ExceptionFrame,
+        user_sp: u64,
+        test_return_sp_slot: *mut u64,
+    ) -> u64;
+}
+
+/// Resumes a saved EL0 frame (used by the nested spawn runner).
+pub(crate) fn enter_el0_frame(frame: &ExceptionFrame, user_sp: u64) -> u64 {
+    let sp_slot = crate::arch::current::cpu::linux_syscall::test_return_sp_addr();
+    unsafe { ginux_aarch64_enter_el0_frame(frame, user_sp, sp_slot) }
 }
 
 /// Runs `entry` at EL0 with IRQs masked and returns its exit code.

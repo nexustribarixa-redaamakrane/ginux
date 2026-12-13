@@ -47,6 +47,36 @@ const NATIVE_ROOT_OPERATION: u64 = 17;
 const NATIVE_ROOT_READ: u64 = 2;
 const NATIVE_ROOT_READ_DIRECTORY: u64 = 3;
 
+/// Returned to the EL0 entry when a nested tool suspended itself for a spawn;
+/// the runner services it and resumes the tool from the saved frame.
+pub(crate) const NESTED_SPAWN_SENTINEL: u64 = u64::MAX - 7;
+const NESTED_SLOTS: usize = 4;
+
+static NESTED_DEPTH: AtomicU64 = AtomicU64::new(0);
+static mut NESTED_FRAMES: [ExceptionFrame; NESTED_SLOTS] = [ExceptionFrame {
+    regs: [0; 31],
+    sp: 0,
+    elr: 0,
+    spsr: 0,
+    esr: 0,
+    far: 0,
+}; NESTED_SLOTS];
+static mut NESTED_SP: [u64; NESTED_SLOTS] = [0; NESTED_SLOTS];
+
+/// Records the runner's nesting depth so a tool's spawn request unwinds to the
+/// runner instead of blocking on the scheduler.
+pub(crate) fn set_nested_depth(depth: u64) {
+    NESTED_DEPTH.store(depth, Ordering::Release);
+}
+
+/// Returns the saved EL0 frame and SP_EL0 of a nested tool that suspended.
+pub(crate) fn take_nested_frame(slot: usize) -> Option<(ExceptionFrame, u64)> {
+    if slot >= NESTED_SLOTS {
+        return None;
+    }
+    unsafe { Some((NESTED_FRAMES[slot], NESTED_SP[slot])) }
+}
+
 static CONSOLE_CAPABILITY: AtomicU64 = AtomicU64::new(0);
 static HOST_MANAGE_CAPABILITY: AtomicU64 = AtomicU64::new(0);
 static ROOT_CAPABILITY: AtomicU64 = AtomicU64::new(0);
@@ -263,8 +293,21 @@ fn stage_spawn(frame: &mut ExceptionFrame, capability: u64, address: u64) -> boo
     if !super::stage_tool_spawn_request(&path[..path_size], &text[..text_size]) {
         return false;
     }
-    // The suspended caller resumes from the block with x0 = 0.
+    // The suspended caller resumes with x0 = 0.
     frame.regs[0] = 0;
+    let depth = NESTED_DEPTH.load(Ordering::Acquire);
+    if depth > 0 && depth as usize <= NESTED_SLOTS {
+        // A tool run by the managed loop wants to spawn: save its EL0 frame
+        // and unwind to the runner, which runs the child and resumes us.
+        let slot = depth as usize - 1;
+        let sp: u64;
+        unsafe {
+            core::arch::asm!("mrs {}, sp_el0", out(reg) sp, options(nostack, preserves_flags));
+            NESTED_FRAMES[slot] = *frame;
+            NESTED_SP[slot] = sp;
+        }
+        return super::linux_syscall::return_to_kernel(frame, NESTED_SPAWN_SENTINEL);
+    }
     crate::scheduler::aarch64_block_current(frame, SPAWN_BLOCK_TOKEN);
     true
 }

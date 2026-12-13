@@ -150,7 +150,12 @@ pub(crate) fn load_segments(image: &[u8]) -> Option<u64> {
 struct ToolImage([u8; 256 * 1024]);
 // One image buffer per user root so a parent tool keeps its mapping while a
 // child runs in another root.
-static mut TOOL_IMAGES: [ToolImage; 2] = [ToolImage([0; 256 * 1024]), ToolImage([0; 256 * 1024])];
+static mut TOOL_IMAGES: [ToolImage; 4] = [
+    ToolImage([0; 256 * 1024]),
+    ToolImage([0; 256 * 1024]),
+    ToolImage([0; 256 * 1024]),
+    ToolImage([0; 256 * 1024]),
+];
 
 /// Loads a measured-root native tool into the first user root.
 pub(crate) fn load_measured_tool(image: &[u8]) -> Option<(u64, u64)> {
@@ -160,7 +165,7 @@ pub(crate) fn load_measured_tool(image: &[u8]) -> Option<(u64, u64)> {
 /// Loads a measured-root native tool for execution at its `0x200000` link
 /// address in the user root `index`. Returns `(root, entry)`.
 pub(crate) fn load_measured_tool_at(index: usize, image: &[u8]) -> Option<(u64, u64)> {
-    if index >= 2 {
+    if index >= 4 {
         return None;
     }
     const TOOL_LINK: u64 = 0x0020_0000;

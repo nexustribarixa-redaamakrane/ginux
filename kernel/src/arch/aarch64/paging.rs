@@ -612,12 +612,16 @@ impl UserRootSpace {
 #[repr(C, align(4096))]
 struct UserDataPage([u8; 4096]);
 
-const USER_ROOT_COUNT: usize = 2;
+const USER_ROOT_COUNT: usize = 4;
 const USER_TEST_ADDRESS: u64 = 0x4400_0000;
 static mut USER_ROOTS: [UserRootSpace; USER_ROOT_COUNT] =
     [UserRootSpace::empty(); USER_ROOT_COUNT];
-static mut USER_DATA_PAGES: [UserDataPage; USER_ROOT_COUNT] =
-    [UserDataPage([0; 4096]), UserDataPage([0; 4096])];
+static mut USER_DATA_PAGES: [UserDataPage; USER_ROOT_COUNT] = [
+    UserDataPage([0; 4096]),
+    UserDataPage([0; 4096]),
+    UserDataPage([0; 4096]),
+    UserDataPage([0; 4096]),
+];
 
 unsafe fn build_user_root(index: usize, data_page: u64) -> u64 {
     let space = &mut *core::ptr::addr_of_mut!(USER_ROOTS[index]);
