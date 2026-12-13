@@ -199,6 +199,60 @@ pub(crate) fn find_virtio_block() -> Option<VirtioPci> {
     find_virtio(&[0x1042, 0x1001])
 }
 
+/// One discovered virtio PCI function.
+#[derive(Clone, Copy)]
+pub(crate) struct VirtioFunction {
+    pub(crate) pci: VirtioPci,
+    pub(crate) device_id: u16,
+    pub(crate) device: u8,
+    pub(crate) function: u8,
+}
+
+/// Enumerates every virtio PCI function (all buses, devices and functions)
+/// into `output`, returning how many were found.
+pub(crate) fn enumerate_virtio_functions(output: &mut [Option<VirtioFunction>]) -> usize {
+    let mut count = 0usize;
+    for bus in 0..ECAM_BUS_LIMIT {
+        for device in 0..32u8 {
+            for function in 0..8u8 {
+                let vendor = read16(bus, device, function, 0x00);
+                if vendor != VIRTIO_VENDOR {
+                    continue;
+                }
+                let device_id = read16(bus, device, function, 0x02);
+                if !matches!(device_id, 0x1000..=0x107f) {
+                    continue;
+                }
+                if let Some(pci) = probe(bus, device, function, device_id) {
+                    if count < output.len() {
+                        output[count] = Some(VirtioFunction {
+                            pci,
+                            device_id,
+                            device,
+                            function,
+                        });
+                        count += 1;
+                    }
+                }
+            }
+        }
+    }
+    count
+}
+
+/// Virtio device-class id (1 network, 2 block, 4 entropy, ...) for a
+/// modern/transitional PCI device id.
+pub(crate) fn virtio_class(device_id: u16) -> u16 {
+    match device_id {
+        0x1000 | 0x1041 => 1, // network
+        0x1001 | 0x1042 => 2, // block
+        0x1002 | 0x1043 => 3, // balloon
+        0x1004 | 0x1045 => 4, // entropy
+        0x1005 | 0x1044 => 5, // console
+        _ => 0,
+    }
+}
+
 fn find_virtio(device_ids: &[u16]) -> Option<VirtioPci> {
     for bus in 0..ECAM_BUS_LIMIT {
         for device in 0..32u8 {

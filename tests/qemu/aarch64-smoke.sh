@@ -47,6 +47,7 @@ check_log() {
   fi
   grep -q "ginux: aarch64 timer IRQ observed" "$log"
   grep -q "ginux: aarch64 W^X page-table OK" "$log"
+  grep -q "ginux: aarch64 PCI virtio functions=" "$log"
   grep -q "ginux: aarch64 W^X write fault OK" "$log"
   grep -q "ginux: aarch64 stack guard pages OK" "$log"
   grep -q "ginux: aarch64 virtio-mmio slot=" "$log"

@@ -399,6 +399,22 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
     serial_write("ginux: aarch64 MMU/paging initialized\r\n");
     if arch::current::pcie::init(boot_info) {
         serial_write("ginux: aarch64 PCIe ECAM discovered\r\n");
+        let mut functions = [None; 4];
+        let count = arch::current::pcie::enumerate_virtio_functions(&mut functions);
+        serial_write("ginux: aarch64 PCI virtio functions=");
+        serial_write_u64(count as u64);
+        serial_write("\r\n");
+        for function in functions[..count].iter().flatten() {
+            serial_write("ginux: aarch64 PCI virtio device=");
+            serial_write_u64(function.device as u64);
+            serial_write(" function=");
+            serial_write_u64(function.function as u64);
+            serial_write(" id=");
+            serial_write_u64(function.device_id as u64);
+            serial_write(" class=");
+            serial_write_u64(arch::current::pcie::virtio_class(function.device_id) as u64);
+            serial_write("\r\n");
+        }
     } else {
         serial_write("ginux: aarch64 PCIe ECAM unavailable\r\n");
     }
