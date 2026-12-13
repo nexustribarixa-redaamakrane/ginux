@@ -153,6 +153,8 @@ pub extern "C" fn ginux_aarch64_exception_handler(frame: &mut ExceptionFrame) {
     crate::serial_write_u64(frame.elr);
     crate::serial_write(" far=");
     crate::serial_write_u64(frame.far);
+    crate::serial_write(" lr=");
+    crate::serial_write_u64(frame.regs[30]);
     crate::serial_write("\r\n");
     loop {
         core::hint::spin_loop();

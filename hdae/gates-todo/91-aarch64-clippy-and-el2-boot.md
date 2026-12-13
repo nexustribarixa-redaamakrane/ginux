@@ -12,12 +12,16 @@
 
 ## EL2 boot attempt (not passing)
 
-- Booting the same image with `-machine virt,virtualization=on` puts the
-  kernel at EL2. It faults in early bring-up before serial init:
-  `ginux: aarch64 exception esr=0x96000021 elr=... far=<stack>`.
-- The EL2->EL1 trampoline (`ginux_aarch64_drop_to_el1`) exists but the
-  post-drop stack/exception state is wrong; this needs a dedicated debug
-  session (the same symbolization workflow now available via llvm-objdump).
+- Booting the same image with `-machine virt,virtualization=on` enters at
+  EL2 and the `ginux_aarch64_drop_to_el1` trampoline does switch to EL1
+  (`dbg-entry-el=2`, `dbg-post-install-el=1`).
+- It then faults with an alignment data abort (`esr=0x96000021`). Symbolized
+  with llvm-objdump (image base `0xBB4E0000`): the faulting instruction is
+  `ldr x1, [sp, #0xe88]` at VMA `0x1400162cc`, so **SP itself is corrupted**
+  to about `0xD716A` right after `bl 0x140047430` returns inside a function
+  with a large dynamic stack frame.
+- Next leads: what `0x140047430` does and whether the dynamic `SP` alignment
+  in that frame interacts with the EL2->EL1 stack-bank switch.
 - Recorded as a known limitation; normal EL1 (AAVMF) boot is unaffected.
 
 ## Evidence
