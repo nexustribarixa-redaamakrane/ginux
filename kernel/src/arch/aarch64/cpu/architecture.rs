@@ -155,6 +155,8 @@ pub extern "C" fn ginux_aarch64_exception_handler(frame: &mut ExceptionFrame) {
     crate::serial_write_u64(frame.far);
     crate::serial_write(" lr=");
     crate::serial_write_u64(frame.regs[30]);
+    crate::serial_write(" sp=");
+    crate::serial_write_u64(frame.sp);
     crate::serial_write("\r\n");
     loop {
         core::hint::spin_loop();
@@ -220,7 +222,9 @@ ginux_aarch64_drop_to_el1:
     and x9, x9, #3
     cmp x9, #2
     b.ne 2f
-    // EL2 -> EL1: configure EL1 execution state
+    // EL2 -> EL1: configure EL1 execution state. The kernel takes ownership
+    // of EL2 (a firmware hypervisor at EL2 is displaced), so HCR_EL2 is set
+    // to the minimal guest configuration with RW = AArch64 EL1.
     mov x9, #(1 << 31)          // HCR_EL2.RW = AArch64 EL1
     msr hcr_el2, x9
     msr cptr_el2, xzr           // no FP/SIMD traps to EL2
@@ -230,6 +234,21 @@ ginux_aarch64_drop_to_el1:
     orr x9, x9, #3              // EL1PCTEN, EL1PCEN
     msr cnthctl_el2, x9
     msr cntvoff_el2, xzr
+    // Inherit the EL2 address space so EL1 runs with the MMU on: with the
+    // MMU off all memory is Device-nGnRnE and unaligned accesses fault.
+    mrs x9, sctlr_el2
+    msr sctlr_el1, x9
+    mrs x9, ttbr0_el2
+    msr ttbr0_el1, x9
+    msr ttbr1_el1, x9
+    mrs x9, tcr_el2
+    and x9, x9, #0xffffffff     // EL2's T0 fields; add a sane T1 config
+    orr x9, x9, #(16 << 16)
+    msr tcr_el1, x9
+    mrs x9, mair_el2
+    msr mair_el1, x9
+    mrs x9, vbar_el2
+    msr vbar_el1, x9
     // SPSR_EL2: EL1h with DAIF masked
     mov x9, #0x3c5
     msr spsr_el2, x9
@@ -404,7 +423,16 @@ fn enter_el0_with_record(entry: u64, user_sp: u64, spsr: u64, boot_record: u64) 
     ret
 }
 
+static BOOT_EL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// The exception level the kernel was entered at (2 means a hypervisor
+/// firmware occupied EL2, which also owns the PSCI conduit).
+pub(crate) fn boot_el() -> u64 {
+    BOOT_EL.load(Ordering::Acquire)
+}
+
 pub(crate) fn install() -> bool {
+    BOOT_EL.store(current_el(), Ordering::Release);
     unsafe {
         ginux_aarch64_drop_to_el1();
     }

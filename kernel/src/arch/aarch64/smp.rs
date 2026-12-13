@@ -124,6 +124,13 @@ pub(crate) fn record_kernel_root(root: u64) {
 }
 
 pub(crate) fn start_application_processors(_platform: PlatformInfo, _apic: &LocalApic) -> bool {
+    // Entered at EL2: firmware owns EL2 (and the PSCI conduit), so an HVC
+    // from EL1 would be delivered to its exception handler. Stay
+    // uniprocessor until the PSCI conduit is discovered from the DT/ACPI.
+    if crate::arch::current::cpu::architecture::boot_el() == 2 {
+        crate::serial_write("ginux: aarch64 SMP skipped (EL2-hosted boot)\r\n");
+        return ONLINE.load(Ordering::Acquire) >= 1;
+    }
     let entry = ginux_aarch64_ap_entry as *const () as usize as u64;
     let root = crate::arch::current::paging::kernel_root_address();
     KERNEL_ROOT.store(root, Ordering::Release);

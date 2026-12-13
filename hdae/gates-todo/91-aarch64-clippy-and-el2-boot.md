@@ -10,19 +10,24 @@
   now reports nothing for these sites (the remaining warnings are
   pre-existing dead-code/unused items from the bring-up scaffolding).
 
-## EL2 boot attempt (not passing)
+## EL2 boot attempt (fixed and validated)
 
-- Booting the same image with `-machine virt,virtualization=on` enters at
-  EL2 and the `ginux_aarch64_drop_to_el1` trampoline does switch to EL1
-  (`dbg-entry-el=2`, `dbg-post-install-el=1`).
-- It then faults with an alignment data abort (`esr=0x96000021`). Symbolized
-  with llvm-objdump (image base `0xBB4E0000`): the faulting instruction is
-  `ldr x1, [sp, #0xe88]` at VMA `0x1400162cc`, so **SP itself is corrupted**
-  to about `0xD716A` right after `bl 0x140047430` returns inside a function
-  with a large dynamic stack frame.
-- Next leads: what `0x140047430` does and whether the dynamic `SP` alignment
-  in that frame interacts with the EL2->EL1 stack-bank switch.
-- Recorded as a known limitation; normal EL1 (AAVMF) boot is unaffected.
+- Booting with `-machine virt,gic-version=3,virtualization=on` enters at EL2.
+- First fault: an alignment data abort at a 128-bit stack copy (`ldur q0,
+  [x8, #0xff]`, FAR = SP + 0xADD8). Root cause: after eret to EL1 the MMU was
+  off (EL1 has its own SCTLR), so all memory was Device-nGnRnE where
+  unaligned access faults. The normal AAVMF boot inherited firmware's EL1
+  MMU and never hit this.
+- Fix: `ginux_aarch64_drop_to_el1` now inherits the EL2 address space into
+  EL1 (SCTLR/TTBR0/TTBR1/TCR/MAIR/VBAR) before eret, so EL1 runs with the MMU
+  on until the kernel installs its own tables.
+- Second failure: PSCI `hvc` from EL1 is intercepted by EDK2's EL2 exception
+  handler (EC 0x16 ASSERT), because firmware owns the PSCI conduit. Fix:
+  record the entry EL (`BOOT_EL`) and skip SMP bring-up when entered at EL2,
+  printing `SMP skipped (EL2-hosted boot)`.
+- Result: `EL=1`, `SMP online=1`, `bring-up reached idle loop`. The kernel's
+  EL2->EL1 path is validated; full SMP under an EL2-hosted firmware needs DT
+  PSCI-conduit discovery (follow-on).
 
 ## Evidence
 
