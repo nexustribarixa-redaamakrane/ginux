@@ -30,7 +30,7 @@ static mut DISPLAY_BUFFER: DisplayBuffer =
     DisplayBuffer([0; DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 4]);
 
 pub(crate) fn display_address() -> u64 {
-    unsafe { core::ptr::addr_of!(DISPLAY_BUFFER) as u64 }
+    core::ptr::addr_of!(DISPLAY_BUFFER) as u64
 }
 
 pub(crate) fn display_length() -> u64 {
@@ -319,7 +319,7 @@ pub(crate) fn capability_for_descriptor(descriptor: u64) -> Option<u64> {
             let capability = CONSOLE_CAPABILITY.load(Ordering::Acquire);
             (capability != 0).then_some(capability)
         }
-        3 | 4 | 5 | 6 | 7 => {
+        3..=7 => {
             // Bring-up: one sealed-envelope capability stands in for the
             // controller's host/root/network/display/input descriptors.
             let capability = HOST_MANAGE_CAPABILITY.load(Ordering::Acquire);

@@ -417,7 +417,7 @@ unsafe fn init_its() {
 
     mmio_write32(ITS, GITS_CTLR, 0);
 
-    let mut baser0: u64 = (devtab & 0x0000_FFFF_FFFF_F000) as u64;
+    let mut baser0: u64 = devtab & 0x0000_FFFF_FFFF_F000;
     baser0 |= 1u64 << 63; // Valid
     baser0 |= 1u64 << 10; // InnerShareable
     baser0 |= 0u64 << 53; // InnerCache
@@ -432,7 +432,7 @@ unsafe fn init_its() {
         core::hint::spin_loop();
     } // wait RWP clear
 
-    let mut baser1: u64 = (collect & 0x0000_FFFF_FFFF_F000) as u64;
+    let mut baser1: u64 = collect & 0x0000_FFFF_FFFF_F000;
     baser1 |= 1u64 << 63; // Valid
     baser1 |= 1u64 << 10;
     baser1 |= 0u64 << 53;
@@ -447,7 +447,7 @@ unsafe fn init_its() {
         core::hint::spin_loop();
     }
 
-    let mut cbaser: u64 = (cmdq & 0x0000_FFFF_FFFF_F000) as u64;
+    let mut cbaser: u64 = cmdq & 0x0000_FFFF_FFFF_F000;
     cbaser |= 1u64 << 63; // Valid
     cbaser |= 1u64 << 10; // InnerShareable
     cbaser |= 0u64 << 53; // InnerCache

@@ -407,7 +407,7 @@ pub(crate) fn install() -> bool {
         ginux_aarch64_drop_to_el1();
     }
     unsafe {
-        let cpacr: u64 = (3u64 << 20);
+        let cpacr: u64 = 3u64 << 20;
         core::arch::asm!("msr cpacr_el1, {}", in(reg) cpacr, options(nostack, preserves_flags));
         let addr = core::ptr::addr_of!(ginux_aarch64_vector_table) as u64;
         core::arch::asm!("msr vbar_el1, {}", in(reg) addr, options(nostack, preserves_flags));

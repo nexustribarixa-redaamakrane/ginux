@@ -179,7 +179,11 @@ pub(crate) fn load_measured_tool_at(index: usize, image: &[u8]) -> Option<(u64, 
     let phoff = read_u64(image, 32)? as usize;
     let phentsize = read_u16(image, 54)? as usize;
     let phnum = read_u16(image, 56)? as usize;
-    if entry < TOOL_LINK || entry >= TOOL_LINK + 0x20_0000 || phnum == 0 || phnum > 16 || phentsize < 56 {
+    if !(TOOL_LINK..TOOL_LINK + 0x20_0000).contains(&entry)
+        || phnum == 0
+        || phnum > 16
+        || phentsize < 56
+    {
         return None;
     }
     let buffer = unsafe { core::ptr::addr_of_mut!(TOOL_IMAGES[index].0) as *mut u8 };

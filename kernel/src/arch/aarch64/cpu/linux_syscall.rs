@@ -269,9 +269,7 @@ fn syscall_read(fd: u64, buffer: u64, count: u64) -> u64 {
                     // Blocking single-byte console read from the PL011.
                     loop {
                         if let Some(byte) = crate::arch::current::uart::read_byte() {
-                            unsafe {
-                                core::ptr::write_volatile(buffer as *mut u8, byte);
-                            }
+                            core::ptr::write_volatile(buffer as *mut u8, byte);
                             break 1u64;
                         }
                         core::hint::spin_loop();
@@ -414,7 +412,7 @@ fn syscall_brk(request: u64) -> u64 {
     if request == 0 {
         return current;
     }
-    if request < USER_HEAP_BASE || request > USER_HEAP_LIMIT {
+    if !(USER_HEAP_BASE..=USER_HEAP_LIMIT).contains(&request) {
         return current;
     }
     BRK_CURRENT.store(request, Ordering::Release);
@@ -890,13 +888,13 @@ fn syscall_poll(fds: u64, count: u64, _timeout: u64) -> u64 {
                     entry.returned |= POLLHUP;
                 }
             },
-            FD_PIPE_WRITE => unsafe {
+            FD_PIPE_WRITE => {
                 if pipe_end_open(fd.slot, FD_PIPE_READ) {
                     entry.returned |= POLLOUT;
                 } else {
                     entry.returned |= POLLERR | POLLHUP;
                 }
-            },
+            }
             _ => entry.returned = POLLNVAL,
         }
         entry.returned &= entry.events | POLLERR | POLLHUP | POLLNVAL;
@@ -917,7 +915,7 @@ fn fd_ready(fd: usize, for_read: bool, for_write: bool) -> Option<bool> {
             let pipe = (*core::ptr::addr_of!(PIPES))[entry.slot];
             for_read && (pipe.count > 0 || !pipe_end_open(entry.slot, FD_PIPE_WRITE))
         },
-        FD_PIPE_WRITE => unsafe { for_write && pipe_end_open(entry.slot, FD_PIPE_READ) },
+        FD_PIPE_WRITE => for_write && pipe_end_open(entry.slot, FD_PIPE_READ),
         FD_CONSOLE => for_write,
         FD_FILE => for_read,
         _ => false,
@@ -983,7 +981,7 @@ fn syscall_pselect6(
         }
         let seconds = unsafe { core::ptr::read_unaligned(timespec as *const i64) };
         let nanoseconds = unsafe { core::ptr::read_unaligned((timespec as *const i64).add(1)) };
-        if seconds < 0 || nanoseconds < 0 || nanoseconds >= 1_000_000_000 {
+        if seconds < 0 || !(0..1_000_000_000).contains(&nanoseconds) {
             return EINVAL;
         }
     }

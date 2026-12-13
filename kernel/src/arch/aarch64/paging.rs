@@ -347,7 +347,7 @@ unsafe fn install_image_wx(image: &crate::pe::ImageSummary, boot_info: &BootInfo
     if last_2mb <= first_2mb || last_2mb - first_2mb > MAX_IMAGE_L3 as u64 {
         return;
     }
-    let gigabyte = (image_start >> 30) as usize;
+    let gigabyte = image_start >> 30;
     if ((last_2mb - 1) >> 9) as usize != gigabyte {
         return; // image crosses a 1GB boundary: not supported
     }
@@ -461,7 +461,7 @@ pub(crate) fn install_initial_identity_map(
 ) -> Result<InitialMmioMappings, PagingError> {
     let max_pa = max_phys_from_bootinfo(boot_info);
     IDENTITY_LIMIT_BYTES.store(max_pa, Ordering::Release);
-    let image = unsafe { crate::pe::inspect(boot_info.image_base, boot_info.image_size) };
+    let image = crate::pe::inspect(boot_info.image_base, boot_info.image_size);
     unsafe {
         init_tables(
             max_pa,
