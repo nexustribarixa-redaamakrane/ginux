@@ -2229,6 +2229,10 @@ struct A64sThread {
     home_cpu: u8,
     wake_token: u64,
     user_sp: u64,
+    /// Scheduling weight; a thread runs `priority + 1` ticks per turn.
+    priority: u8,
+    /// Remaining ticks in the current turn.
+    budget: u8,
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -2246,6 +2250,8 @@ const A64S_FREE_THREAD: A64sThread = A64sThread {
     home_cpu: 0,
     wake_token: 0,
     user_sp: 0,
+    priority: 0,
+    budget: 1,
 };
 
 #[cfg(target_arch = "aarch64")]
@@ -2384,6 +2390,15 @@ pub(crate) fn aarch64_schedule(
             && A64S_THREADS[current as usize].state == A64sState::Running
         {
             A64S_THREADS[current as usize].context = *frame;
+            // Weighted round robin: a thread keeps the CPU for
+            // `priority + 1` ticks per turn.
+            if A64S_THREADS[current as usize].budget > 1 {
+                A64S_THREADS[current as usize].budget -= 1;
+                a64s_unlock(flags);
+                return;
+            }
+            A64S_THREADS[current as usize].budget =
+                A64S_THREADS[current as usize].priority + 1;
             A64S_THREADS[current as usize].state = A64sState::Runnable;
             let _ = A64S_CPUS[cpu].push(current);
         }
@@ -2400,12 +2415,15 @@ pub(crate) fn aarch64_schedule(
         }
         if next != current {
             A64S_THREADS[next as usize].state = A64sState::Running;
+            A64S_THREADS[next as usize].budget = A64S_THREADS[next as usize].priority + 1;
             A64S_CPUS[cpu].current = next;
             *frame = A64S_THREADS[next as usize].context;
             A64S_THREADS[next as usize].switches += 1;
             A64S_CPUS[cpu].switches += 1;
         } else if (current as usize) < A64S_MAX_THREADS {
             A64S_THREADS[current as usize].state = A64sState::Running;
+            A64S_THREADS[current as usize].budget =
+                A64S_THREADS[current as usize].priority + 1;
         }
     }
     a64s_unlock(flags);
@@ -2756,6 +2774,8 @@ pub(crate) fn aarch64_start_blocking_demo() -> bool {
             home_cpu: 0,
             wake_token: 0,
             user_sp: 0,
+            priority: 0,
+            budget: 1,
         };
         A64S_THREADS[3] = A64sThread {
             state: A64sState::Runnable,
@@ -2764,6 +2784,8 @@ pub(crate) fn aarch64_start_blocking_demo() -> bool {
             home_cpu: 0,
             wake_token: 0,
             user_sp: 0,
+            priority: 0,
+            budget: 1,
         };
         let _ = A64S_CPUS[0].push(2);
         let _ = A64S_CPUS[0].push(3);
@@ -2777,6 +2799,93 @@ pub(crate) fn aarch64_start_blocking_demo() -> bool {
 pub(crate) fn aarch64_blocking_demo_finished() -> bool {
     A64B_A_DONE.load(core::sync::atomic::Ordering::Acquire)
         && A64B_B_DONE.load(core::sync::atomic::Ordering::Acquire)
+}
+
+// --- Weighted round-robin priority proof --------------------------------
+
+#[cfg(target_arch = "aarch64")]
+static A64P_STOP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+#[cfg(target_arch = "aarch64")]
+static A64P_WORK: [core::sync::atomic::AtomicU64; 3] =
+    [const { core::sync::atomic::AtomicU64::new(0) }; 3];
+#[cfg(target_arch = "aarch64")]
+static A64P_DONE: [core::sync::atomic::AtomicBool; 3] =
+    [const { core::sync::atomic::AtomicBool::new(false) }; 3];
+
+#[cfg(target_arch = "aarch64")]
+fn a64p_body(id: usize) -> ! {
+    use core::sync::atomic::Ordering;
+    while !A64P_STOP.load(Ordering::Relaxed) {
+        A64P_WORK[id].fetch_add(1, Ordering::Relaxed);
+    }
+    A64P_DONE[id].store(true, Ordering::Release);
+    unsafe {
+        core::arch::asm!("svc #0", in("x8") A64S_THREAD_EXIT, lateout("x0") _, options(nostack));
+    }
+    loop { core::hint::spin_loop(); }
+}
+
+#[cfg(target_arch = "aarch64")]
+unsafe extern "C" fn a64p_worker0() -> ! { a64p_body(0) }
+#[cfg(target_arch = "aarch64")]
+unsafe extern "C" fn a64p_worker1() -> ! { a64p_body(1) }
+#[cfg(target_arch = "aarch64")]
+unsafe extern "C" fn a64p_worker2() -> ! { a64p_body(2) }
+
+/// Starts three CPU-bound threads with priorities 2, 1 and 0 on CPU0.
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_start_priority_demo() -> bool {
+    use core::sync::atomic::Ordering;
+    let flags = a64s_lock();
+    unsafe {
+        A64S_THREADS = [A64S_FREE_THREAD; A64S_MAX_THREADS];
+        A64S_CPUS = [A64S_EMPTY_CPU; A64S_MAX_CPUS];
+        A64P_STOP.store(false, Ordering::Relaxed);
+        for index in 0..3 {
+            A64P_WORK[index].store(0, Ordering::Relaxed);
+            A64P_DONE[index].store(false, Ordering::Relaxed);
+        }
+        A64S_THREADS[0].state = A64sState::Running;
+        A64S_CPUS[0].current = 0;
+        A64S_THREADS[1].state = A64sState::Running;
+        A64S_CPUS[1].current = 1;
+        let workers = [a64p_worker0 as usize, a64p_worker1 as usize, a64p_worker2 as usize];
+        let stack = core::ptr::addr_of!(A64S_STACK_A.0) as u64 + 16 * 1024;
+        for (index, entry) in workers.iter().enumerate() {
+            let priority = (2 - index) as u8; // 2, 1, 0
+            A64S_THREADS[2 + index] = A64sThread {
+                state: A64sState::Runnable,
+                context: a64s_new_context(*entry as u64, stack - index as u64 * 0x4000),
+                switches: 0,
+                home_cpu: 0,
+                wake_token: 0,
+                user_sp: 0,
+                priority,
+                budget: priority + 1,
+            };
+            let _ = A64S_CPUS[0].push((2 + index) as u32);
+        }
+    }
+    A64S_RUNNING.store(true, Ordering::Release);
+    a64s_unlock(flags);
+    true
+}
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_priority_demo_results() -> ([u64; 3], bool) {
+    use core::sync::atomic::Ordering;
+    let work = [
+        A64P_WORK[0].load(Ordering::Relaxed),
+        A64P_WORK[1].load(Ordering::Relaxed),
+        A64P_WORK[2].load(Ordering::Relaxed),
+    ];
+    let done = A64P_DONE.iter().all(|flag| flag.load(Ordering::Acquire));
+    (work, done)
+}
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn aarch64_stop_priority_demo() {
+    A64P_STOP.store(true, core::sync::atomic::Ordering::Release);
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -2808,6 +2917,8 @@ pub(crate) fn aarch64_start_spawn_demo(loop_entry: u64, loop_stack: u64) -> bool
             home_cpu: 0,
             wake_token: 0,
             user_sp: 0,
+            priority: 0,
+            budget: 1,
         };
         let _ = A64S_CPUS[0].push(2);
     }

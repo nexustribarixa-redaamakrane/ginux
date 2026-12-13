@@ -95,6 +95,7 @@ check_log() {
   grep -q "ginux: aarch64 user preempt OK" "$log"
   grep -q "ginux: aarch64 smp sched OK" "$log"
   grep -q "ginux: aarch64 blocking switch OK" "$log"
+  grep -q "ginux: aarch64 priority weights OK" "$log"
   grep -q "ginux: aarch64 bring-up reached idle loop" "$log"
   grep -q "a64-power: requesting shutdown" "$log"
   if grep -q "a64-power: shutdown returned" "$log"; then

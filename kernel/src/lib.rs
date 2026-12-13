@@ -1012,6 +1012,37 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         }
     }
 
+    // Weighted round-robin: with priorities 2/1/0 the workers must
+    // accumulate work in that order over the same wall-clock window.
+    if scheduler::aarch64_start_priority_demo() {
+        let start = arch::current::timer::ticks();
+        while arch::current::timer::ticks().saturating_sub(start) < 80 {
+            core::hint::spin_loop();
+        }
+        scheduler::aarch64_stop_priority_demo();
+        let mut results = ([0u64; 3], false);
+        for _ in 0..200_000_000u32 {
+            results = scheduler::aarch64_priority_demo_results();
+            if results.1 {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        scheduler::aarch64_stop_smp_scheduler_demo();
+        serial_write("ginux: aarch64 priority work=");
+        serial_write_u64(results.0[0]);
+        serial_write("/");
+        serial_write_u64(results.0[1]);
+        serial_write("/");
+        serial_write_u64(results.0[2]);
+        serial_write("\r\n");
+        if results.1 && results.0[0] > results.0[1] && results.0[1] > results.0[2] {
+            serial_write("ginux: aarch64 priority weights OK\r\n");
+        } else {
+            serial_write("ginux: aarch64 priority weights FAIL\r\n");
+        }
+    }
+
     // PCIe MSI-X: a real device interrupt must arrive as an ITS-translated LPI.
     if arch::current::gic::version() == 3 {
         let _ = arch::current::pci::virtio_pci_msix_smoke();
