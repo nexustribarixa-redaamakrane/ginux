@@ -11,8 +11,11 @@ Linux-style strategy of keeping architecture-specific code under
   `aarch64-unknown-none-softfloat` (kernel) and `aarch64-unknown-uefi` (boot).
 - **QEMU virt smoke**: `tests/qemu/aarch64-smoke.sh` passes on GICv2 and GICv3
   (AAVMF, cortex-a57, TCG, SMP=2). Validated markers include kernel entry,
-  exception vectors, MMU/paging init, GIC init, timer IRQ, SMP online=2,
-  minimal EL0 SVC test, a compiled ELF64 user binary, and idle loop.
+  exception vectors, W^X MMU split with a real write-fault proof, stack guard
+  pages, GIC init, ITS LPI delivery, MSI-X LPIs, timer IRQ, SMP online=2,
+  per-CPU scheduling, blocking/wake, priority weights, EL0 preemption,
+  compiled ELF64 user binaries, the native ABI gate, measured-root tool
+  execution and the managed spawn loop.
 
 ## Implemented (bring-up)
 
@@ -20,7 +23,11 @@ Linux-style strategy of keeping architecture-specific code under
   (skips x86 4GB relocation). Kernel enters `kernel_main` at EL1 under AAVMF.
 - **EL2->EL1**: `architecture::install()` includes an EL2->EL1 `eret` trampoline
   (HCR_EL2.RW, CNTHCTL_EL2 timer/counter access, CNTVOFF_EL2, SPSR_EL2 EL1h,
-  SP_EL1, ELR_EL2). AAVMF EL1 entry path remains supported.
+  SP_EL1, ELR_EL2) that also inherits the EL2 address space into EL1
+  (SCTLR/TTBR0/TTBR1/TCR/MAIR/VBAR) so EL1 runs with the MMU on. Validated at
+  runtime with `-machine virtualization=on` (entry at EL2, drop to EL1,
+  bring-up to the idle loop); PSCI SMP is skipped there because firmware owns
+  the PSCI conduit. AAVMF EL1 entry path remains supported.
 - **Exceptions/IRQs**: VBAR_EL1 vector table installed; sync/IRQ handlers active.
 - **MMU/paging**: TTBR0/TTBR1 identity+direct-map scheme, MAIR/TCR configured,
   2MB L2 blocks for the first 1GB and for 1GB-3GB RAM window, 1GB blocks above
@@ -32,8 +39,9 @@ Linux-style strategy of keeping architecture-specific code under
   image pages read-only and non-executable. UEFI `EFI_MEMORY_XP`/`RO`
   attributes are honored for the coarse non-image blocks. QEMU smoke proves
   the resulting page-table attributes and a real write fault on a read-only
-  image page. The direct-map (TTBR1) alias is RW+NX; non-image identity RAM
-  still uses coarse 1/2MB blocks.
+  image page. The pages around the kernel stack are unmapped guard pages whose
+  faults are also proven. The direct-map (TTBR1) alias is RW+NX; non-image
+  identity RAM still uses coarse 1/2MB blocks.
 - **GICv2/GICv3**: distributor/CPU interface (v2) and redistributor/system
   registers (v3) initialized. Per-CPU redistributor stride 0x20000 used for
   SGI/PPI on GICv3. GICv3 runtime validated in QEMU smoke. The ITS command
@@ -48,7 +56,10 @@ Linux-style strategy of keeping architecture-specific code under
   EL0 round robin with SP_EL0/frame switching (`user preempt OK`, both threads
   observe the other progressing while still looping), and an AP-safe per-CPU
   scheduler (`smp sched OK`) that switches kernel threads on both CPUs under
-  an IRQ-masking spin lock and retires them through SVC exit.
+  an IRQ-masking spin lock and retires them through SVC exit. Threads also
+  block and wake (`blocking switch OK`) and carry priorities: a thread runs
+  `priority + 1` ticks per turn, proven by the 3:2:1 work ratio of priorities
+  2/1/0 (`priority weights OK`).
 - **SMP**: PSCI CPU_ON bring-up for APs, AP MMU enable from BSP kernel root,
   per-CPU GIC/timer init, and SMP online=2 validated in QEMU smoke. The AP
   publishes the online count before its ready flag so the BSP count is exact.
@@ -67,30 +78,41 @@ Linux-style strategy of keeping architecture-specific code under
   included) - it is not embedded in the kernel image. Both transports are
   exercised: `TEST.ELF` comes from the real ESP over virtio-pci (modern
   capabilities, ECAM located through ACPI MCFG), and `PREEMPT.ELF` from a
-  virtio-mmio disk. Full Linux AArch64 ABI/userspace runtime is incomplete.
+  virtio-mmio disk. The gate also serves pipes, `poll`/`select`/`pselect6`,
+  `dup`/`dup3`/`fcntl`, `sysinfo`, `times`, `getrlimit`, `gettimeofday`,
+  `clock_getres` and the identity calls. A native host ABI gate (`svc #0x80`,
+  boot record in `x19`) provides discovery, descriptor, console read/write,
+  measured-root read/directory, host inspect and host power control; tools are
+  spawned from the measured root at `0x200000` in private roots, including
+  nested spawn, and host shutdown powers QEMU off. The real controller/init
+  runs at EL0 to an interactive `ginux> ` shell (rc to multiuser, `login`,
+  `uname`, `cat`, `ls`, `ps`, `shell` delegation). Full Linux AArch64
+  ABI/userspace runtime is incomplete.
 
 ## Known Limitations
 
 - **MSI-X support is minimal**: two vectors on one virtio-pci block device are
   programmed; there is no general vector allocator, masking policy, or
   multi-device MSI-X support.
-- **Scheduler is bring-up grade**: the per-CPU round robin is AP-safe and
-  preemptive, but it has no priorities, blocking/wait queues, or integration
-  of EL0 threads into the shared run queue.
-- **EL2 boot**: trampoline exists but EL2 boot is not runtime-validated in smoke.
-- **MMU hardening incomplete**: the kernel image has a proven 4KB W^X split,
-  but non-image mappings remain coarse, the direct map is RW+NX, and there are
-  no stack guard pages.
+- **Scheduler is bring-up grade**: the per-CPU weighted round robin is
+  AP-safe, preemptive, blocks and wakes, but priorities are static (no
+  nice/setpriority ABI), there are no per-priority sub-queues, and EL0 threads
+  are not integrated into the shared run queue.
+- **EL2-hosted SMP unsupported**: EL2 entry is validated, but PSCI SMP is
+  skipped there (needs DT/ACPI PSCI-conduit discovery).
+- **MMU hardening incomplete**: the kernel image has a proven 4KB W^X split
+  and stack guard pages, but non-image mappings remain coarse and the direct
+  map is RW+NX.
 - **AArch64 Linux ABI/userspace incomplete**: static ELF64 test binaries run
   with a small fd table and a bring-up syscall subset, but there is no full
   process model, dynamic linking, signals, or a general filesystem/VFS.
 - **Virtio/PCIe partially validated**: virtio-mmio (rng/blk/net, including ARP
-  resolution, a real IPv4/ICMP echo exchange with the QEMU user-network
-  gateway, a UDP DHCP discover/offer/request/ack lease, and a TCP
-  connect/send/echo exchange with a host echo server) and virtio-pci modern
-  transport for block I/O work in smoke, and MSI-X vectors are delivered
-  through the ITS, but there is no PCIe device discovery beyond the first
-  virtio block function and BAR mappings are coarse 1GB device blocks.
+  resolution, IPv4/ICMP echo with the QEMU user-network gateway, a UDP DHCP
+  lease, and a multi-segment TCP exchange with a host echo server) and
+  virtio-pci modern transport for block I/O work in smoke; all virtio PCI
+  functions are enumerated over ECAM, and MSI-X vectors are delivered through
+  the ITS. BAR mappings are coarse 1GB device blocks, and I/O BARs are not
+  handled.
 - **x86-named compatibility modules** (`apic`, some PCI assumptions) still exist.
 
 ## Layout
@@ -124,12 +146,14 @@ make test-aarch64-smoke
 
 ## Next Steps
 
-1. Extend interrupt-driven completion to virtio-mmio/network queues and add
-   MSI-X support for more PCI devices.
-2. Extend the AP-safe run queue with priorities, blocking/wait states, and
-   EL0 thread integration.
-3. Harden MMU: finer-grained page mappings, W^X, UEFI memory attributes, MMIO split.
-4. Expand AArch64 Linux ABI/syscall coverage beyond the static ELF64 test binary
-   (process model, file descriptors, exceptions/signals, dynamic linking).
-5. Validate virtio-mmio/PCI device wiring end-to-end on QEMU virt.
-6. Runtime-validate EL2->EL1 path on an EL2 boot configuration.
+1. Execute the native services (volume/network/protocol/graphics) on AArch64
+   and wire MSI-X/interrupt-driven completion for more PCI devices.
+2. Integrate EL0 threads into the shared run queue and add a dynamic priority
+   ABI (nice/setpriority).
+3. Port the remaining x86-specific address-space machinery
+   (`NativeServiceAddressSpace`) and finish the domain/lifecycle surface so
+   init can be run as PID 1 in the normal boot flow.
+4. Expand the Linux ABI (signals, futex, sockets, full process model).
+5. Discover the PSCI conduit from DT/ACPI to allow SMP under an EL2-hosted
+   firmware.
+6. Harden MMU further (fine-grained non-image mappings, guard the direct map).
