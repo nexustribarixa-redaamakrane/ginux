@@ -16,14 +16,12 @@ server.listen(1)
 server.settimeout(300)
 try:
     connection, _ = server.accept()
-    connection.settimeout(30)
+    connection.settimeout(60)
     try:
-        received = b""
-        while len(received) < 9:
-            chunk = connection.recv(64)
+        while True:
+            chunk = connection.recv(4096)
             if not chunk:
                 break
-            received += chunk
             connection.sendall(chunk)
     finally:
         connection.close()

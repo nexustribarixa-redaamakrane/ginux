@@ -1335,7 +1335,7 @@ static mut NET_TX_USED: VqUsed = VqUsed {
     ring: [VqUsedElem { id: 0, len: 0 }; 8],
     avail_event: 0,
 };
-static mut NET_TX: [u8; 1024] = [0; 1024];
+static mut NET_TX: [u8; 2048] = [0; 2048];
 
 fn mmio8(base: usize, offset: usize) -> u8 {
     unsafe { core::ptr::read_volatile((base + offset) as *const u8) }
@@ -2053,7 +2053,13 @@ fn tcp_echo_test(
 ) -> bool {
     let local_port = 40_000u16;
     let initial_sequence = 0x1000_0000u32;
-    let payload = b"ginux-tcp";
+    // 3 KB of deterministic payload: forces many TCP segments in both
+    // directions instead of one frame.
+    const PAYLOAD_SIZE: usize = 3000;
+    let mut payload = [0u8; PAYLOAD_SIZE];
+    for (index, byte) in payload.iter_mut().enumerate() {
+        *byte = (index & 0xff) as u8;
+    }
 
     let Some(length) = build_tcp(
         tx,
@@ -2112,58 +2118,79 @@ fn tcp_echo_test(
     };
     let _ = net.transmit(&tx[..length]);
 
-    let Some(length) = build_tcp(
-        tx,
-        mac,
-        gateway_mac,
-        local,
-        remote,
-        local_port,
-        remote_port,
-        client_sequence,
-        acknowledgement,
-        TCP_PSH | TCP_ACK,
-        payload,
-    ) else {
-        return false;
-    };
-    if !net.transmit(&tx[..length]) {
-        return false;
+    // Send the whole payload in MSS-sized segments.
+    const CHUNK: usize = 1400;
+    let mut sent = 0usize;
+    while sent < payload.len() {
+        let end = (sent + CHUNK).min(payload.len());
+        let Some(length) = build_tcp(
+            tx,
+            mac,
+            gateway_mac,
+            local,
+            remote,
+            local_port,
+            remote_port,
+            client_sequence.wrapping_add(sent as u32),
+            acknowledgement,
+            TCP_PSH | TCP_ACK,
+            &payload[sent..end],
+        ) else {
+            return false;
+        };
+        if !net.transmit(&tx[..length]) {
+            return false;
+        }
+        sent = end;
     }
 
-    let mut echoed = false;
-    for _ in 0..8 {
-        if let Some(received) = net.receive(2_000_000, frame) {
-            if let Some(segment) = parse_tcp(&frame[..received], local_port) {
-                if segment.payload_length > 0 {
-                    let start = segment.payload_offset;
-                    let end = start + segment.payload_length;
-                    acknowledgement = segment.sequence.wrapping_add(segment.payload_length as u32);
-                    echoed = &frame[start..end] == payload;
-                    let next_sequence = client_sequence.wrapping_add(payload.len() as u32);
-                    if let Some(length) = build_tcp(
-                        tx,
-                        mac,
-                        gateway_mac,
-                        local,
-                        remote,
-                        local_port,
-                        remote_port,
-                        next_sequence,
-                        acknowledgement,
-                        TCP_ACK,
-                        &[],
-                    ) {
-                        let _ = net.transmit(&tx[..length]);
-                    }
-                    break;
-                }
-                if segment.flags & TCP_FIN != 0 {
-                    acknowledgement = segment.sequence.wrapping_add(1);
-                }
+    // Reassemble the echoed stream in sequence order, acknowledging every
+    // received segment.
+    let mut echoed = 0usize;
+    for _ in 0..64 {
+        if echoed == payload.len() {
+            break;
+        }
+        let Some(received) = net.receive(2_000_000, frame) else {
+            break;
+        };
+        let Some(segment) = parse_tcp(&frame[..received], local_port) else {
+            continue;
+        };
+        if segment.payload_length == 0 {
+            if segment.flags & TCP_FIN != 0 {
+                acknowledgement = segment.sequence.wrapping_add(1);
             }
+            continue;
+        }
+        let start = segment.payload_offset;
+        let end = start + segment.payload_length;
+        let expected = server_sequence.wrapping_add(1).wrapping_add(echoed as u32);
+        if segment.sequence != expected {
+            continue; // out of order or duplicate: let it be retransmitted
+        }
+        if &frame[start..end] != &payload[echoed..echoed + segment.payload_length] {
+            return false;
+        }
+        echoed += segment.payload_length;
+        acknowledgement = segment.sequence.wrapping_add(segment.payload_length as u32);
+        if let Some(length) = build_tcp(
+            tx,
+            mac,
+            gateway_mac,
+            local,
+            remote,
+            local_port,
+            remote_port,
+            client_sequence.wrapping_add(sent as u32),
+            acknowledgement,
+            TCP_ACK,
+            &[],
+        ) {
+            let _ = net.transmit(&tx[..length]);
         }
     }
+    let echoed = echoed == payload.len();
 
     // Close politely; the result only depends on the echoed payload.
     let next_sequence = client_sequence.wrapping_add(payload.len() as u32);
@@ -2193,7 +2220,7 @@ pub(crate) fn virtio_net_smoke() -> bool {
     let local = [10, 0, 2, 15];
     let gateway = [10, 0, 2, 2];
     let mut frame = [0u8; 2048];
-    let mut tx = [0u8; 512];
+    let mut tx = [0u8; 2048];
 
     let length = build_arp_request(&mut tx, net.mac, local, gateway);
     let mut gateway_mac = None;
