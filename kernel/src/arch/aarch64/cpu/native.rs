@@ -142,7 +142,7 @@ fn root_call(capability: u64, sub_operation: u64, request_address: u64) -> u64 {
     }
     // READ_DIRECTORY uses the same field positions (cursor at 24, output at
     // 32, capacity at 40).
-    match crate::initramfs::published_next_child(&path[..path_size], offset) {
+    match crate::initramfs::published_next_child_prefixed(&path[..path_size], offset) {
         Some(Some(entry)) => {
             let record_size =
                 ginux_native_abi::NATIVE_ROOT_DIRECTORY_RECORD_HEADER_SIZE + entry.name.len();
@@ -156,6 +156,8 @@ fn root_call(capability: u64, sub_operation: u64, request_address: u64) -> u64 {
                 *byte = 0;
             }
             output[0..4].copy_from_slice(&(record_size as u32).to_le_bytes());
+            // The v4 directory record header carries the ABI version.
+            output[4..6].copy_from_slice(&4u16.to_le_bytes());
             output[8..16].copy_from_slice(&(entry.next_cursor as u64).to_le_bytes());
             output[16..20].copy_from_slice(&entry.mode.to_le_bytes());
             output[20..24].copy_from_slice(&(entry.name.len() as u32).to_le_bytes());

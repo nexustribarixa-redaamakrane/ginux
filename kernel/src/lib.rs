@@ -775,6 +775,25 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         }
     }
 
+    // Stack guard pages: the pages below and above the kernel stack are
+    // unmapped, and touching them must fault (caught by the expected-fault
+    // recovery path).
+    {
+        let stack_base = core::ptr::addr_of!(KERNEL_STACK) as u64;
+        let lower = stack_base;
+        let upper = stack_base + KERNEL_STACK_TOP_OFFSET as u64;
+        let installed = arch::current::paging::install_guard_page(lower)
+            && arch::current::paging::install_guard_page(upper);
+        let faulted = installed
+            && arch::current::paging::verify_read_only_fault(lower as usize)
+            && arch::current::paging::verify_read_only_fault(upper as usize);
+        if faulted {
+            serial_write("ginux: aarch64 stack guard pages OK\r\n");
+        } else {
+            serial_write("ginux: aarch64 stack guard pages FAIL\r\n");
+        }
+    }
+
     // AArch64 timer-IRQ-driven preemptive kernel run-queue demo (BSP, 3 threads).
     scheduler::aarch64_start_preempt_demo();
     let mut ok = false;

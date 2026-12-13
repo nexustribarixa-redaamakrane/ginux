@@ -234,7 +234,7 @@ pub(crate) fn verify_pinned_image(bytes: &[u8]) -> bool {
     let Some(archive) = parse(bytes) else {
         return false;
     };
-    archive.entry_count() == 28
+    archive.entry_count() == 38
         && archive.find(b"init").is_some_and(|entry| {
             entry.mode == 0o100555 && entry.data == b"GINUX_INITRAMFS_INIT_V0\n"
         })
@@ -263,6 +263,9 @@ pub(crate) fn verify_pinned_image(bytes: &[u8]) -> bool {
         && archive
             .find(b"etc/motd")
             .is_some_and(|entry| entry.mode == 0o100555 && entry.data == b"Welcome to Ginux\n")
+        && archive.find(b"etc/ginux-runlevel").is_some_and(|entry| {
+            entry.mode == 0o100555 && matches!(entry.data, b"multi\n" | b"single\n")
+        })
         && archive
             .find(b"etc/ginux-system-profile")
             .is_some_and(|entry| entry.mode == 0o100444 && valid_system_profile(entry.data))
@@ -310,6 +313,33 @@ pub(crate) fn verify_pinned_image(bytes: &[u8]) -> bool {
             .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
         && archive
             .find(b"native/graphics")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && archive
+            .find(b"native/base-echo")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && archive
+            .find(b"native/base-cat")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && archive
+            .find(b"native/base-ls")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && archive
+            .find(b"native/base-login")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && archive
+            .find(b"native/base-uname")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && archive
+            .find(b"native/base-clear")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && archive
+            .find(b"native/base-ps")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && archive
+            .find(b"native/base-proc")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && archive
+            .find(b"native/base-shell")
             .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
         && archive.find(b"missing").is_none()
 }
@@ -780,9 +810,28 @@ pub(crate) fn published_next_child(
     directory: &[u8],
     cursor: usize,
 ) -> Option<Option<PublishedDirectoryEntry<'static>>> {
+    next_child(directory, cursor, true)
+}
+
+/// Like `published_next_child` but accepts an implicit directory: a path that
+/// is only a prefix of child names (the CPIO archive stores `etc/hostname`
+/// without an explicit `etc` node).
+pub(crate) fn published_next_child_prefixed(
+    directory: &[u8],
+    cursor: usize,
+) -> Option<Option<PublishedDirectoryEntry<'static>>> {
+    next_child(directory, cursor, false)
+}
+
+fn next_child(
+    directory: &[u8],
+    cursor: usize,
+    require_exact_directory: bool,
+) -> Option<Option<PublishedDirectoryEntry<'static>>> {
     let root = published_root()?;
     if cursor > root.node_count
-        || (!directory.is_empty()
+        || (require_exact_directory
+            && !directory.is_empty()
             && root
                 .lookup(directory)
                 .is_none_or(|entry| entry.mode & TYPE_MASK != DIRECTORY))
@@ -825,7 +874,7 @@ pub(crate) fn verify_read_only_index(source: &[u8]) -> bool {
     };
     let base = root.image.frames[0].direct_map_address();
     let init = root.lookup(b"init");
-    let valid = root.node_count == 28
+    let valid = root.node_count == 38
         && init.is_some_and(|entry| {
             entry.mode == 0o100555
                 && entry.data == b"GINUX_INITRAMFS_INIT_V0\n"
@@ -858,6 +907,9 @@ pub(crate) fn verify_read_only_index(source: &[u8]) -> bool {
         && root
             .lookup(b"etc/motd")
             .is_some_and(|entry| entry.mode == 0o100555 && entry.data == b"Welcome to Ginux\n")
+        && root.lookup(b"etc/ginux-runlevel").is_some_and(|entry| {
+            entry.mode == 0o100555 && matches!(entry.data, b"multi\n" | b"single\n")
+        })
         && root
             .lookup(b"etc/ginux-system-profile")
             .is_some_and(|entry| entry.mode == 0o100444 && valid_system_profile(entry.data))
@@ -905,6 +957,33 @@ pub(crate) fn verify_read_only_index(source: &[u8]) -> bool {
             .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
         && root
             .lookup(b"native/graphics")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && root
+            .lookup(b"native/base-echo")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && root
+            .lookup(b"native/base-cat")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && root
+            .lookup(b"native/base-ls")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && root
+            .lookup(b"native/base-login")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && root
+            .lookup(b"native/base-uname")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && root
+            .lookup(b"native/base-clear")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && root
+            .lookup(b"native/base-ps")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && root
+            .lookup(b"native/base-proc")
+            .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
+        && root
+            .lookup(b"native/base-shell")
             .is_some_and(|entry| entry.mode == 0o100555 && !entry.data.is_empty())
         && root.lookup(b"missing").is_none()
         && root.lookup(b"../init").is_none()

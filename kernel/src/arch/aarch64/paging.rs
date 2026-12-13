@@ -742,6 +742,54 @@ pub(crate) unsafe fn map_measured_tool(index: usize, buffer: u64, length: usize)
     Some(table_addr(&space.l0))
 }
 
+/// Returns the L3 entry for a 4KB-mapped static address.
+unsafe fn static_l3_entry(address: u64) -> Option<&'static mut u64> {
+    if !IMAGE_WX_ACTIVE.load(Ordering::Acquire) {
+        return None;
+    }
+    let first = IMAGE_L3_FIRST_2MB.load(Ordering::Acquire);
+    let count = IMAGE_L3_COUNT.load(Ordering::Acquire);
+    let index = (address >> 21).wrapping_sub(first);
+    if index >= count {
+        return None;
+    }
+    let l3 = &mut *core::ptr::addr_of_mut!(L3_ID_IMAGE[index as usize]);
+    Some(&mut l3.0[((address & 0x1f_ffff) >> 12) as usize])
+}
+
+/// Unmaps one kernel-image page so stack overruns/underruns fault.
+pub(crate) fn install_guard_page(address: u64) -> bool {
+    if !address.is_multiple_of(PAGE_SIZE as u64) {
+        return false;
+    }
+    unsafe {
+        let Some(entry) = static_l3_entry(address) else {
+            return false;
+        };
+        *entry = 0;
+    }
+    clean_image_tables();
+    true
+}
+
+fn clean_image_tables() {
+    let first = IMAGE_L3_FIRST_2MB.load(Ordering::Acquire);
+    let count = IMAGE_L3_COUNT.load(Ordering::Acquire);
+    for index in 0..count as usize {
+        unsafe { clean_table(&*core::ptr::addr_of!(L3_ID_IMAGE[index])) };
+        let _ = first;
+    }
+    unsafe {
+        core::arch::asm!(
+            "dsb ishst",
+            "tlbi vmalle1",
+            "dsb ish",
+            "isb",
+            options(nostack, preserves_flags)
+        );
+    }
+}
+
 /// Grants or revokes EL0 access to a range of the kernel image's 4KB pages
 /// (used for the memory-backed display surface during an init run).
 pub(crate) fn set_user_static_range(start: u64, end: u64, user: bool) -> bool {
