@@ -42,8 +42,13 @@ const NATIVE_DOMAIN_HOST_SHUTDOWN: u64 = 4;
 const NATIVE_DOMAIN_HOST_REBOOT: u64 = 16;
 const SPAWN_BLOCK_TOKEN: u64 = 0x5350_4157; // "SPAW"
 
+const NATIVE_ROOT_OPERATION: u64 = 17;
+const NATIVE_ROOT_READ: u64 = 2;
+const NATIVE_ROOT_READ_DIRECTORY: u64 = 3;
+
 static CONSOLE_CAPABILITY: AtomicU64 = AtomicU64::new(0);
 static HOST_MANAGE_CAPABILITY: AtomicU64 = AtomicU64::new(0);
+static ROOT_CAPABILITY: AtomicU64 = AtomicU64::new(0);
 static EXIT_STATUS: AtomicU64 = AtomicU64::new(u64::MAX);
 static SYSCALL_TRACE: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
@@ -76,7 +81,91 @@ pub(crate) fn trace_syscall(number: u64, first: u64, second: u64, fifth: u64) {
 pub(crate) fn reset() {
     CONSOLE_CAPABILITY.store(0, Ordering::Release);
     HOST_MANAGE_CAPABILITY.store(0, Ordering::Release);
+    ROOT_CAPABILITY.store(0, Ordering::Release);
     EXIT_STATUS.store(u64::MAX, Ordering::Release);
+}
+
+pub(crate) fn set_root_capability(handle: u64) {
+    ROOT_CAPABILITY.store(handle, Ordering::Release);
+}
+
+/// Measured-root read (`ROOT_READ`) against the published initramfs.
+/// The sub-operation arrives in the first argument and the request pointer in
+/// the second (matching the x86_64 root call convention).
+fn root_call(capability: u64, sub_operation: u64, request_address: u64) -> u64 {
+    if capability == 0
+        || capability != ROOT_CAPABILITY.load(Ordering::Acquire)
+        || request_address == 0
+    {
+        return NATIVE_CALL_FAILED;
+    }
+    let mut request = [0u8; ginux_native_abi::NATIVE_ROOT_READ_REQUEST_SIZE as usize];
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            request_address as *const u8,
+            request.as_mut_ptr(),
+            request.len(),
+        );
+    }
+    // The v4 root requests carry the control ABI version (4).
+    if u32::from_le_bytes(request[0..4].try_into().unwrap())
+        != ginux_native_abi::NATIVE_ROOT_READ_REQUEST_SIZE
+        || u16::from_le_bytes(request[4..6].try_into().unwrap()) != 4
+        || request[6..8] != [0, 0]
+    {
+        return NATIVE_CALL_FAILED;
+    }
+    let word = |offset: usize| u64::from_le_bytes(request[offset..offset + 8].try_into().unwrap());
+    let (path_address, path_size, offset, output_address, output_size) =
+        (word(8), word(16), word(24), word(32), word(40));
+    let Ok(path_size) = usize::try_from(path_size) else {
+        return NATIVE_CALL_FAILED;
+    };
+    if path_size == 0 || path_size > 255 || output_address < 4096 || output_size == 0 {
+        return NATIVE_CALL_FAILED;
+    }
+    let mut path = [0u8; 255];
+    unsafe {
+        core::ptr::copy_nonoverlapping(path_address as *const u8, path.as_mut_ptr(), path_size);
+    }
+    let Ok(offset) = usize::try_from(offset) else {
+        return NATIVE_CALL_FAILED;
+    };
+    if sub_operation == NATIVE_ROOT_READ {
+        let output = unsafe {
+            core::slice::from_raw_parts_mut(output_address as *mut u8, output_size as usize)
+        };
+        return match crate::initramfs::published_read(&path[..path_size], offset, output) {
+            Some(read) => read as u64,
+            None => NATIVE_CALL_FAILED,
+        };
+    }
+    // READ_DIRECTORY uses the same field positions (cursor at 24, output at
+    // 32, capacity at 40).
+    match crate::initramfs::published_next_child(&path[..path_size], offset) {
+        Some(Some(entry)) => {
+            let record_size =
+                ginux_native_abi::NATIVE_ROOT_DIRECTORY_RECORD_HEADER_SIZE + entry.name.len();
+            if record_size > output_size as usize {
+                return NATIVE_CALL_FAILED;
+            }
+            let output = unsafe {
+                core::slice::from_raw_parts_mut(output_address as *mut u8, record_size)
+            };
+            for byte in output.iter_mut() {
+                *byte = 0;
+            }
+            output[0..4].copy_from_slice(&(record_size as u32).to_le_bytes());
+            output[8..16].copy_from_slice(&(entry.next_cursor as u64).to_le_bytes());
+            output[16..20].copy_from_slice(&entry.mode.to_le_bytes());
+            output[20..24].copy_from_slice(&(entry.name.len() as u32).to_le_bytes());
+            output[ginux_native_abi::NATIVE_ROOT_DIRECTORY_RECORD_HEADER_SIZE..]
+                .copy_from_slice(entry.name);
+            record_size as u64
+        }
+        Some(None) => 0,
+        None => NATIVE_CALL_FAILED,
+    }
 }
 
 pub(crate) fn set_console_capability(handle: u64) {
@@ -237,6 +326,7 @@ pub(crate) fn dispatch_ioctl(
             }
         }
         NATIVE_HOST_INSPECT_OPERATION => Some(host_inspect(capability, first)),
+        NATIVE_ROOT_OPERATION => Some(root_call(capability, first, second)),
         NATIVE_DOMAIN_CONTROL_OPERATION => Some(domain_control(capability, first)),
         NATIVE_DISPLAY_OPERATION => Some(display(capability, first)),
         NATIVE_INPUT_OPERATION => Some(input(capability, first)),
@@ -411,6 +501,7 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
             return;
         }
         NATIVE_HOST_INSPECT_OPERATION => host_inspect(capability, first),
+        NATIVE_ROOT_OPERATION => root_call(capability, first, second),
         NATIVE_DOMAIN_CONTROL_OPERATION => domain_control(capability, first),
         NATIVE_DISPLAY_OPERATION => display(capability, first),
         NATIVE_INPUT_OPERATION => input(capability, first),

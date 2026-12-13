@@ -292,7 +292,12 @@ fn run_spawn_child(path: &[u8], text: &[u8]) -> bool {
     };
     let stack = 0x4ff0_0000u64;
     let record_address = 0x4fe0_0000u64;
-    let record = ginux_native_abi::NativeToolBootV0::new(1, text);
+    // Measured-root READ is granted only to tools that need it.
+    let root_grant = match path {
+        b"native/base-cat" | b"native/base-ls" | b"native/base-login" => 4,
+        _ => 0,
+    };
+    let record = ginux_native_abi::NativeToolBootV0::new_with_root(1, root_grant, text);
     unsafe {
         core::ptr::write_unaligned(
             record_address as *mut ginux_native_abi::NativeToolBootV0,
@@ -978,18 +983,13 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
                     .unwrap_or(0);
                     if stack != 0 {
                         PARENT_ROOT.store(root, core::sync::atomic::Ordering::Release);
-                        let loop_stack =
-                            unsafe { core::ptr::addr_of!(INIT_LOOP_STACK) as u64 + 16 * 1024 };
-                        scheduler::aarch64_start_spawn_demo(
-                            spawn_loop_entry as usize as u64,
-                            loop_stack,
-                        );
                     }
                     if stack != 0 && arch::current::paging::activate_user_root(root) {
                         arch::current::cpu::linux_syscall::reset_user_memory();
                         arch::current::cpu::native::reset();
                         arch::current::cpu::native::set_console_capability(1);
                         arch::current::cpu::native::set_host_manage_capability(2);
+                        arch::current::cpu::native::set_root_capability(4);
                         arch::current::cpu::linux_syscall::set_realtime_epoch(boot_info.unix_time);
                         arch::current::cpu::native::set_syscall_trace(true);
                         let display = arch::current::cpu::native::display_address();
@@ -1007,6 +1007,12 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
                         serial_write(" mapped=");
                         serial_write_u64(if display_mapped { 1 } else { 0 });
                         serial_write("\r\n");
+                        let loop_stack =
+                            unsafe { core::ptr::addr_of!(INIT_LOOP_STACK) as u64 + 16 * 1024 };
+                        scheduler::aarch64_start_spawn_demo(
+                            spawn_loop_entry as usize as u64,
+                            loop_stack,
+                        );
                         let status =
                             arch::current::cpu::architecture::enter_el0_test(entry, stack);
                         let _ = arch::current::paging::set_user_static_range(
