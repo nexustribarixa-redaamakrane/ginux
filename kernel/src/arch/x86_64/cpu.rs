@@ -42525,16 +42525,14 @@ fn console_write(domain_id: u64, capability: u64, frame: *const UserTrapFrame) -
     }
     let bytes = frame.first_argument().to_le_bytes();
     let message = &bytes[..length];
-    if !message
-        .iter()
-        .all(|byte| matches!(*byte, 0x08 | b'\n' | b'\r' | 0x20..=0x7e))
+    if !crate::ucsx::is_valid(message)
+        || message
+            .iter()
+            .any(|byte| matches!(*byte, 0x00..=0x07 | 0x0b..=0x0c | 0x0e..=0x1f | 0x7f))
     {
         return u64::MAX - 2;
     }
-    let Ok(message) = core::str::from_utf8(message) else {
-        return u64::MAX - 2;
-    };
-    serial_write(message);
+    crate::serial_write_bytes(message);
     length as u64
 }
 
@@ -42553,16 +42551,14 @@ fn console_write_buffer(domain_id: u64, capability: u64, frame: *const UserTrapF
     }
     let mut bytes = [0_u8; control_abi::MAX_BUFFERED_CONSOLE_BYTES as usize];
     if !address_space::copy_from_current_user(frame.first_argument(), &mut bytes[..length])
-        || !bytes[..length]
+        || !crate::ucsx::is_valid(&bytes[..length])
+        || bytes[..length]
             .iter()
-            .all(|byte| matches!(*byte, 0x08 | b'\n' | b'\r' | 0x20..=0x7e))
+            .any(|byte| matches!(*byte, 0x00..=0x07 | 0x0b..=0x0c | 0x0e..=0x1f | 0x7f))
     {
         return u64::MAX - 2;
     }
-    let Ok(message) = core::str::from_utf8(&bytes[..length]) else {
-        return u64::MAX - 2;
-    };
-    serial_write(message);
+    crate::serial_write_bytes(&bytes[..length]);
     SYSCALL_STATE.fetch_or(8, Ordering::SeqCst);
     length as u64
 }

@@ -323,3 +323,15 @@ fn decode_length_storage(bytes: &[u8]) -> Result<(UcsxChar, usize), DecodeError>
     }
     Ok((value, i))
 }
+
+/// Returns true when `bytes` is a well-formed UTF-8-8 (UCS-X native) stream.
+pub fn is_valid(bytes: &[u8]) -> bool {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match decode(&bytes[i..]) {
+            Ok((_, n)) if n > 0 => i += n,
+            _ => return false,
+        }
+    }
+    true
+}
