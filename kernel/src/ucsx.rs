@@ -6,12 +6,12 @@
 //! grammar to the UCS-8 space.
 //!
 //! The kernel represents code values as `UcsxChar` (u64). Values that fit in
-//! UCS-E are decoded/encoded fully; the length-storage form is accepted when
-//! the encoded value fits in 64 bits (values above that are reported as
-//! `LimitExceeded`).
+//! UCS-E and all practical UTF-∞-8 length-storage values up to 128 bits are
+//! decoded/encoded fully; values above 128 bits are reported as
+//! `LimitExceeded`.
 
 /// A UCS-X code value (native Ginux text scalar).
-pub type UcsxChar = u64;
+pub type UcsxChar = u128;
 
 /// Maximum Unicode scalar value.
 pub const UNICODE_MAX: UcsxChar = 0x10FFFF;
@@ -31,7 +31,7 @@ pub fn encoded_len(value: UcsxChar) -> usize {
     let bits = if value == 0 {
         1usize
     } else {
-        64 - value.leading_zeros() as usize
+        128 - value.leading_zeros() as usize
     };
     // 1-6 byte UTF-8 / original UCS-X grammar.
     if value <= 0x7F {
@@ -114,12 +114,10 @@ pub fn encode(value: UcsxChar, out: &mut [u8]) -> usize {
         }
         13 => {
             out[0] = 0xFF;
-            // Top 5 bits (bits 70..66) are always 0 for u64 values.
-            out[1] = 0x80;
+            out[1] = 0x80 | (((value >> 66) as u8) & 0x1F);
             for j in 0..11 {
                 let shift = 6 * (10 - j);
-                let bits = if shift >= 64 { 0 } else { ((value >> shift) as u8) & 0x3F };
-                out[2 + j] = 0x80 | bits;
+                out[2 + j] = 0x80 | (((value >> shift) as u8) & 0x3F);
             }
         }
         _ => return 0,
@@ -151,8 +149,8 @@ pub fn decode(bytes: &[u8]) -> Result<(UcsxChar, usize), DecodeError> {
     }
 
     // 2-6 byte original forms.
-    let (n, first_mask) = if b0 & 0xE0 == 0xC0 {
-        (2usize, 0x1Fu64)
+    let (n, first_mask): (usize, UcsxChar) = if b0 & 0xE0 == 0xC0 {
+        (2, 0x1F)
     } else if b0 & 0xF0 == 0xE0 {
         (3, 0x0F)
     } else if b0 & 0xF8 == 0xF0 {
@@ -227,19 +225,8 @@ fn decode_ff(bytes: &[u8]) -> Result<(UcsxChar, usize), DecodeError> {
     if !is_trail(bytes[1]) {
         return Err(DecodeError::Invalid);
     }
-    // u64 can only hold 64 bits; top 7 bits of the 71-bit payload must be zero.
-    if (bytes[1] & 0x1F) != 0 || (bytes[2] & 0x30) != 0 {
-        // Could be a valid >u64 UCS-8 value; we don't support it.
-        // Still need to validate trailing bytes for a clean error.
-        for &b in &bytes[2..13] {
-            if !is_trail(b) {
-                return Err(DecodeError::Invalid);
-            }
-        }
-        return Err(DecodeError::LimitExceeded);
-    }
-    let mut value: UcsxChar = ((bytes[2] & 0x0F) as UcsxChar);
-    for &b in &bytes[3..13] {
+    let mut value: UcsxChar = ((bytes[1] & 0x1F) as UcsxChar);
+    for &b in &bytes[2..13] {
         if !is_trail(b) {
             return Err(DecodeError::Invalid);
         }
@@ -285,14 +272,10 @@ fn decode_length_storage(bytes: &[u8]) -> Result<(UcsxChar, usize), DecodeError>
     if bytes.len() - i < usv_bytes {
         return Err(DecodeError::Incomplete);
     }
-    // Decode into u64 if it fits.
+    // Decode into u128 if it fits.
     let bit_len = nud.saturating_sub(1) * 4 + 4; // upper bound
-    if bit_len > 64 || nud > 16 {
-        // May still fit if top nibble is small; check precisely by decoding.
-        // u64 can hold 16 hex digits.
-        if nud > 16 {
-            return Err(DecodeError::LimitExceeded);
-        }
+    if bit_len > 128 || nud > 32 {
+        return Err(DecodeError::LimitExceeded);
     }
     let mut value: UcsxChar = 0;
     for g in 0..groups {
@@ -301,10 +284,10 @@ fn decode_length_storage(bytes: &[u8]) -> Result<(UcsxChar, usize), DecodeError>
         if !is_trail(b1) || !is_trail(b2) {
             return Err(DecodeError::Invalid);
         }
-        let group = (((b1 & 0x3F) as u64) << 6) | ((b2 & 0x3F) as u64);
+        let group = (((b1 & 0x3F) as UcsxChar) << 6) | ((b2 & 0x3F) as UcsxChar);
         // each group is 12 bits
         let shift = 12 * (groups - 1 - g);
-        if shift >= 64 {
+        if shift >= 128 {
             if group != 0 {
                 return Err(DecodeError::LimitExceeded);
             }

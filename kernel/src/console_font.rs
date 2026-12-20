@@ -20640,7 +20640,7 @@ pub static GLYPHS: &[Glyph] = &[
 ];
 
 /// Looks up a glyph by UCS-X code value (Unicode range supported by this font).
-pub fn glyph(codepoint: u64) -> Option<&'static [u8; GLYPH_HEIGHT]> {
+pub fn glyph(codepoint: crate::ucsx::UcsxChar) -> Option<&'static [u8; GLYPH_HEIGHT]> {
     let codepoint = u32::try_from(codepoint).ok()?;
     GLYPHS
         .iter()

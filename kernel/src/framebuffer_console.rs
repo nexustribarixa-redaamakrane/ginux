@@ -9,7 +9,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use crate::arch::current::pci::{read_mmio_u32, write_mmio_u32};
 use crate::console_font;
 use crate::ucsx;
-use crate::unicode_tables;
+use crate::ucsx_tables;
 
 const BYTES_PER_PIXEL: u32 = 4;
 const CELL_WIDTH: u32 = console_font::GLYPH_WIDTH as u32 + 2;
@@ -225,8 +225,8 @@ fn newline(info: &ConsoleInfo) {
 }
 
 fn draw_codepoint(codepoint: u32, x: u32, y: u32, info: &ConsoleInfo) {
-    let bits = console_font::glyph(u64::from(codepoint)).unwrap_or_else(|| {
-        console_font::glyph(u64::from(b'?')).unwrap_or(&[0; console_font::GLYPH_HEIGHT])
+    let bits = console_font::glyph(ucsx::UcsxChar::from(codepoint)).unwrap_or_else(|| {
+        console_font::glyph(ucsx::UcsxChar::from(b'?')).unwrap_or(&[0; console_font::GLYPH_HEIGHT])
     });
     for (row, row_bits) in bits.iter().copied().enumerate() {
         for column in 0..console_font::GLYPH_WIDTH {
@@ -255,14 +255,14 @@ fn emit(info: &ConsoleInfo, codepoint: u32) {
 }
 
 fn normalized(codepoint: u32) -> u32 {
-    match unicode_tables::nfkc_single(codepoint) {
+    match ucsx_tables::nfkc_single(codepoint) {
         Some(mapped) if mapped.len() == 1 => mapped[0],
         _ => codepoint,
     }
 }
 
 fn is_confusable(codepoint: u32) -> bool {
-    match unicode_tables::nfkc_single(codepoint) {
+    match ucsx_tables::nfkc_single(codepoint) {
         Some(mapped) => mapped.len() == 1 && mapped[0] < 0x80 && mapped[0] != codepoint,
         None => false,
     }
@@ -270,7 +270,7 @@ fn is_confusable(codepoint: u32) -> bool {
 
 fn put_codepoint(info: &ConsoleInfo, codepoint: u32) {
     let mapped = normalized(codepoint);
-    if unicode_tables::is_combining(mapped) {
+    if ucsx_tables::is_combining(mapped) {
         let column = COLUMN.load(Ordering::Relaxed);
         if column != 0 {
             let row = ROW.load(Ordering::Relaxed);
@@ -305,12 +305,12 @@ fn render_codepoints(info: &ConsoleInfo, codepoints: &[u32]) {
             index += 1;
             continue;
         }
-        if unicode_tables::is_rtl(normalized(codepoint)) {
+        if ucsx_tables::is_rtl(normalized(codepoint)) {
             let start = index;
             while index < codepoints.len()
                 && codepoints[index] != LINE_BREAK
                 && codepoints[index] != LINE_RETURN
-                && unicode_tables::is_rtl(normalized(codepoints[index]))
+                && ucsx_tables::is_rtl(normalized(codepoints[index]))
             {
                 index += 1;
             }

@@ -41,9 +41,9 @@ mod scheduler;
 mod stack_symbols;
 mod stack_trace;
 mod sync;
-mod unicode_tables;
-#[cfg(feature = "utf8-test")]
-mod utf8_test;
+mod ucsx_tables;
+#[cfg(feature = "ucsx-text-test")]
+mod ucsx_text_test;
 mod volume;
 
 use core::arch::{asm, global_asm};
@@ -1573,8 +1573,8 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         kernel_fail("ginux: framebuffer boot console installation failed\r\n");
     }
     serial_write("ginux: framebuffer boot console active\r\n");
-    #[cfg(feature = "utf8-test")]
-    for phrase in utf8_test::PHRASES {
+    #[cfg(feature = "ucsx-text-test")]
+    for phrase in ucsx_text_test::PHRASES {
         serial_write_early(phrase);
         serial_write_early(b"\r\n");
     }
