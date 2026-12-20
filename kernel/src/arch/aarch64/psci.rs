@@ -23,11 +23,19 @@ pub(crate) fn cpu_on(mpidr: u64, entry: u64, context: u64) -> i64 {
 }
 
 pub(crate) fn system_off() -> ! {
-    unsafe { let _ = psci_call(PSCI_SYSTEM_OFF, 0, 0, 0); }
-    loop { core::hint::spin_loop(); }
+    unsafe {
+        let _ = psci_call(PSCI_SYSTEM_OFF, 0, 0, 0);
+    }
+    loop {
+        core::hint::spin_loop();
+    }
 }
 
 pub(crate) fn system_reset() -> ! {
-    unsafe { let _ = psci_call(PSCI_SYSTEM_RESET, 0, 0, 0); }
-    loop { core::hint::spin_loop(); }
+    unsafe {
+        let _ = psci_call(PSCI_SYSTEM_RESET, 0, 0, 0);
+    }
+    loop {
+        core::hint::spin_loop();
+    }
 }

@@ -400,6 +400,69 @@ dependencies = [
 ]
 
 [[package]]
+name = "ginux-base-cat-runtime"
+version = "0.1.0"
+dependencies = [
+ "ginux-native-abi",
+]
+
+[[package]]
+name = "ginux-base-clear-runtime"
+version = "0.1.0"
+dependencies = [
+ "ginux-native-abi",
+]
+
+[[package]]
+name = "ginux-base-echo-runtime"
+version = "0.1.0"
+dependencies = [
+ "ginux-native-abi",
+]
+
+[[package]]
+name = "ginux-base-login-runtime"
+version = "0.1.0"
+dependencies = [
+ "ginux-native-abi",
+]
+
+[[package]]
+name = "ginux-base-ls-runtime"
+version = "0.1.0"
+dependencies = [
+ "ginux-native-abi",
+]
+
+[[package]]
+name = "ginux-base-proc-runtime"
+version = "0.1.0"
+dependencies = [
+ "ginux-native-abi",
+]
+
+[[package]]
+name = "ginux-base-ps-runtime"
+version = "0.1.0"
+dependencies = [
+ "ginux-native-abi",
+]
+
+[[package]]
+name = "ginux-base-shell-runtime"
+version = "0.1.0"
+dependencies = [
+ "ginux-native-abi",
+]
+
+[[package]]
+name = "ginux-base-uname-runtime"
+version = "0.1.0"
+dependencies = [
+ "ginux-native-abi",
+]
+
+[[package]]
 name = "ginux-boot"
 version = "0.1.0"
 dependencies = [

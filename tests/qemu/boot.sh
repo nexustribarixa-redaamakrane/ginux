@@ -269,6 +269,13 @@ if ! grep -q '^ginux: measured graphical controller service discovered' "$output
     exit 1
 fi
 
+if ! grep -Fq 'ginux: host init PID 1 published' "$output_file" ||
+    ! grep -q '^ginux: init PID 1: rc sequence' "$output_file" ||
+    ! grep -q '^rc: multiuser reached' "$output_file"; then
+    echo "Boot test failed: host init (PID 1) was not published or did not reach multiuser." >&2
+    exit 1
+fi
+
 if ! grep -q '^ginux: controller framebuffer mode and pixel bounds validated' "$output_file" ||
     ! grep -q '^ginux: normalized keyboard and pointer queues validated' "$output_file" ||
     ! grep -q '^ginux: controller input overflow and reset validated' "$output_file" ||

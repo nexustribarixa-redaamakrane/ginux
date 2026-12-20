@@ -8,17 +8,17 @@
 
 ## 1. Vision
 
-Build a new, Rust-first operating system that boots directly via UEFI and acts as a small, immutable, capability-secure container host for AI/HPC servers. One authenticated `GINUX.EFI` contains the kernel, boot-required modules, a statically linked Linux-ABI controller payload, recovery support, and a component catalog. The kernel launches the controller as the first ring-3 process; that controller starts Linux-compatible system containers and the few optional native services that remain outside the kernel. There is no conventional host distribution or host root filesystem.
+Build a new, Rust-first operating system that boots directly via UEFI and is a full native distribution: its own kernel, its own BSD-style init, base facilities, and native userland, with Linux-compatible system containers as a compatibility profile rather than the product definition (ADR 0005). One authenticated `GINUX.EFI` contains the kernel, boot-required modules, the embedded init/controller payload, recovery support, and a component catalog. The kernel launches that payload in ring 3 as host PID 1 `init`; init runs the rc bring-up sequence, starts the native facilities and Linux-compatible system containers, and owns shutdown. The host base system is built on the native ABI and requires no GNU/Linux packages; the embedded measured root archive remains internal packaging for boot payloads, not a separately delivered initramfs.
 
-The product acceptance benchmark is an unmodified Rocky Linux 10 x86-64 userspace booting `/sbin/init` as PID 1 inside a system container and behaving like a normal independently networked system. Smaller fixtures may prove individual interfaces, but they are test scaffolding rather than the product environment. Linux compatibility is a container interface; the native host is not a Linux distribution.
+The product acceptance benchmark is Ginux booting its own init as PID 1 to a usable multiuser native system. The compatibility benchmark is an unmodified Rocky Linux 10 x86-64 userspace booting `/sbin/init` as PID 1 inside a system container and behaving like a normal independently networked system. Smaller fixtures may prove individual interfaces, but they are test scaffolding rather than the product environment.
 
-**North star:** A small, verifiable kernel and boot-required module set; one embedded but ring-3 Linux-ABI controller; normal Linux system containers; a stable native kernel/driver ABI; immutable executable integrity and hard authority boundaries; and no unnecessary cycles in critical data paths.
+**North star:** A small, verifiable kernel and boot-required module set; one embedded but ring-3 host init (the controller promoted to PID 1); a native base system on the native ABI; normal Linux system containers as compatibility domains; a stable native kernel/driver ABI; immutable executable integrity and hard authority boundaries; and no unnecessary cycles in critical data paths.
 
 The design is intentionally narrower than Linux in hardware support. A binary compiled for a supported stable native system or driver ABI must remain compatible within its specified contract. Binary Linux `.ko` compatibility is not a proof-of-concept requirement, but the architecture must not preclude a future authenticated compatibility layer for selected modules.
 
 ## 2. Non-negotiable design principles
 
-1. **Container-native Linux compatibility:** Boot an unmodified Rocky Linux 10 x86-64 userspace as a system container, with systemd as PID 1, its own kernel-object views, and its own network identity. Expand from that named profile to package management, SSH, OCI workloads, NVIDIA/CUDA, and AI/HPC applications.
+1. **Native distro first (ADR 0005):** The host is a full Ginux distribution — kernel plus native init/base system on the native ABI, requiring no GNU/Linux packages. Linux compatibility is a container profile: boot an unmodified Rocky Linux 10 x86-64 userspace as a system container, with systemd as PID 1, its own kernel-object views, and its own network identity. Expand from that named profile to package management, SSH, OCI workloads, NVIDIA/CUDA, and AI/HPC applications.
 2. **Purpose-built privileged core:** Scheduling, memory protection, capabilities, container kernel objects, boot-critical storage/filesystems, networking, and primary device support belong in the kernel or authenticated kernel modules. Nonessential and independently recoverable components may run in isolated native domains.
 3. **One initial authority:** The kernel launches one embedded controller payload as the initial ring-3 authority. It may delegate or revoke authority, but it cannot create authority beyond the immutable boot envelope.
 4. **Security by construction:** Explicit capabilities, no ambient host authority, hardware-enforced memory and DMA isolation, least privilege, revocation, and defense in depth. Process trees define ownership and lifecycle; capability graphs define authority. Linux namespaces are a compatibility interface, not the native security boundary.
@@ -81,11 +81,11 @@ receives a filtered PID-namespace projection with its own init as PID 1; a
 container-local PID therefore maps to a distinct host PID. Domain generations
 remain internal isolation identities and are never presented as PIDs.
 
-The kernel creates exactly one initial userspace authority: the native control-plane domain. All other domains descend from authority it delegates. Process ancestry determines lifecycle and accounting, but never grants authority by itself.
+The kernel creates exactly one initial userspace authority: the native control-plane domain, running as host PID 1 `init` (ADR 0005). All other domains descend from authority it delegates. Process ancestry determines lifecycle and accounting, but never grants authority by itself; being PID 1 confers no authority beyond the sealed boot envelope.
 
-### Embedded Linux-ABI controller
+### Embedded init/controller
 
-The controller is packaged inside `GINUX.EFI` but executes in ring 3 as a statically linked Linux-ABI userspace process and the only initial holder of boot-authorized host capabilities. It uses ordinary Linux `read`, `write`, and `exit` syscalls. Ginux-specific domain and device management is exposed through a versioned device/ioctl UAPI rather than a private syscall convention. Its authenticated local configuration declares which domains start automatically, their personality, system image, resource grants, network attachments, and init path (normally `/sbin/init`). It:
+The controller is packaged inside `GINUX.EFI`, executes in ring 3 as a statically linked userspace process, and is the only initial holder of boot-authorized host capabilities. Per ADR 0005 it is the host init: PID 1, parent PID 0, running the rc bring-up/shutdown sequence and owning facility lifecycle, respawn, and reaping of host domains. New host facilities target the native process/service ABI; the controller's current Linux-numbered syscall entry is a transitional implementation detail, not the host ABI. Ginux-specific domain and device management is exposed through a versioned device/ioctl UAPI rather than a private syscall convention. Its authenticated local configuration declares which domains start automatically, their personality, system image, resource grants, network attachments, and init path (normally `/sbin/init`). It:
 
 - Starts, stops, inspects, and restarts native services and workload domains.
 - Creates domain process trees and assigns CPU, memory, storage, network, and device resources.
@@ -162,7 +162,7 @@ The native host does not require a traditional distribution root filesystem. It 
 
 ### Initial Linux compatibility profile
 
-The acceptance goal is a repository-pinned Rocky Linux 10 x86-64 userspace reaching a systemd-managed console. Required behavior includes x86-64 ELF loading, dynamic linking, signals, futexes, clocks, process lifecycle, mounts, sockets, cgroups v2, console devices, and the `/proc`, `/sys`, `/dev`, credential, and isolation behavior systemd and Rocky exercise. Every system container receives independent PID, mount, user, IPC, cgroup, time, hostname, device, and network views; UID 0 remains local to the container. Unsupported interfaces must fail predictably rather than silently provide weaker semantics. Smaller images remain useful for incremental tests but do not replace the Rocky acceptance gate.
+The compatibility acceptance goal is a repository-pinned Rocky Linux 10 x86-64 userspace reaching a systemd-managed console inside a container (the product benchmark is the native distro boot per ADR 0005). Required behavior includes x86-64 ELF loading, dynamic linking, signals, futexes, clocks, process lifecycle, mounts, sockets, cgroups v2, console devices, and the `/proc`, `/sys`, `/dev`, credential, and isolation behavior systemd and Rocky exercise. Every system container receives independent PID, mount, user, IPC, cgroup, time, hostname, device, and network views; UID 0 remains local to the container. Unsupported interfaces must fail predictably rather than silently provide weaker semantics. Smaller images remain useful for incremental tests but do not replace the Rocky compatibility gate.
 
 Linux ABI compatibility is libc-neutral. Ginux never selects a musl, glibc, or other libc mode: it resolves the configured init inside the container root, reads the executable's ELF `PT_INTERP`, and admits that declared interpreter from the same immutable root under the normal ELF and resource policy.
 
@@ -222,8 +222,8 @@ Build one UEFI PE/COFF executable with a minimal Rust/assembly EFI entry path an
 2. Boot code validates the embedded component catalog and independently authenticated local configuration.
 3. The kernel initializes memory, scheduling, interrupts, IPC, boot storage/filesystems, networking, and required IOMMU/device support from built-in code and authenticated modules.
 4. Kernel/module executable integrity, immutable data, and the boot authority envelope are sealed.
-5. The kernel creates the initial controller domain, maps the embedded controller payload, and transfers execution to it in ring 3 with exactly the capabilities authorized by configuration.
-6. The controller starts optional native services and opens configured Linux-domain images through kernel storage/filesystem interfaces.
+5. The kernel creates the initial host domain, maps the embedded init/controller payload, and transfers execution to it in ring 3 as host PID 1 `init`, with exactly the capabilities authorized by configuration (ADR 0005). If PID 1 exits unrecoverably, the kernel halts on an explicit diagnostic path.
+6. Init runs the rc bring-up sequence: it starts native facilities/services in order, reaches single-user or multiuser state, and opens configured Linux-domain images through kernel storage/filesystem interfaces. Domain autostart is a facility init supervises, not a substitute for init.
 7. For each autostart entry, the controller creates an isolated system-container domain with its own kernel-object and network views.
 8. The controller executes the configured init path, normally `/sbin/init`, as PID 1 in each container.
 9. The local administrative API and console report component, container, health, and readiness state.

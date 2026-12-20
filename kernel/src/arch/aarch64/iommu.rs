@@ -1,5 +1,5 @@
-use crate::memory::FrameLease;
 use super::paging::MmioMapping;
+use crate::memory::FrameLease;
 
 const TRANSLATION_FRAME_COUNT: usize = 4;
 
@@ -84,15 +84,27 @@ impl DeviceTranslationProfile {
         None
     }
 
-    pub(crate) fn is_inactive(&self) -> bool { true }
+    pub(crate) fn is_inactive(&self) -> bool {
+        true
+    }
 }
 
 impl TranslationEvidence {
-    pub(crate) fn is_inactive(self) -> bool { true }
-    pub(crate) fn is_retired(self) -> bool { true }
-    pub(crate) fn is_fresh_after(self, _prior: Self) -> bool { false }
-    pub(crate) fn root_table_address(&self) -> u64 { 0 }
-    pub(crate) fn is_exact(&self, _dma_frame: FrameLease) -> bool { false }
+    pub(crate) fn is_inactive(self) -> bool {
+        true
+    }
+    pub(crate) fn is_retired(self) -> bool {
+        true
+    }
+    pub(crate) fn is_fresh_after(self, _prior: Self) -> bool {
+        false
+    }
+    pub(crate) fn root_table_address(&self) -> u64 {
+        0
+    }
+    pub(crate) fn is_exact(&self, _dma_frame: FrameLease) -> bool {
+        false
+    }
 }
 
 impl ActiveTranslation {

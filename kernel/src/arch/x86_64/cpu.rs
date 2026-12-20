@@ -578,6 +578,12 @@ struct X86RuntimeOwner {
     NETWORK_PING_ACTIVE: RuntimeRef<AtomicU64>,
     NETWORK_PING_REQUESTED: RuntimeRef<AtomicU64>,
     NETWORK_PING_RESULT: RuntimeRef<AtomicU8>,
+    SPAWN_TOOL_REQUESTED: RuntimeRef<AtomicBool>,
+    SPAWN_TOOL_RESULT: RuntimeRef<AtomicU8>,
+    SPAWN_TOOL_PATH_SIZE: RuntimeRef<AtomicU64>,
+    SPAWN_TOOL_TEXT_SIZE: RuntimeRef<AtomicU64>,
+    SPAWN_TOOL_PATH: RuntimeRef<[AtomicU8; 255]>,
+    SPAWN_TOOL_TEXT: RuntimeRef<[AtomicU8; ginux_native_abi::NATIVE_TOOL_MAX_TEXT_SIZE]>,
     PROCESS_CHILD_CONTEXT_VALID: RuntimeRef<[AtomicBool; CPU_ENTRY_STATE_LIMIT]>,
     PROCESS_CHILD_EXECUTION_DIAGNOSTIC: RuntimeRef<[AtomicU8; CPU_ENTRY_STATE_LIMIT]>,
     PROCESS_CHILD_EXIT_STATUS: RuntimeRef<[AtomicU8; CPU_ENTRY_STATE_LIMIT]>,
@@ -1153,6 +1159,12 @@ static X86_RUNTIME: X86RuntimeOwner = X86RuntimeOwner {
     NETWORK_PING_ACTIVE: RuntimeRef(&X86_RUNTIME_BACKING_NETWORK_PING_ACTIVE),
     NETWORK_PING_REQUESTED: RuntimeRef(&X86_RUNTIME_BACKING_NETWORK_PING_REQUESTED),
     NETWORK_PING_RESULT: RuntimeRef(&X86_RUNTIME_BACKING_NETWORK_PING_RESULT),
+    SPAWN_TOOL_REQUESTED: RuntimeRef(&X86_RUNTIME_BACKING_SPAWN_TOOL_REQUESTED),
+    SPAWN_TOOL_RESULT: RuntimeRef(&X86_RUNTIME_BACKING_SPAWN_TOOL_RESULT),
+    SPAWN_TOOL_PATH_SIZE: RuntimeRef(&X86_RUNTIME_BACKING_SPAWN_TOOL_PATH_SIZE),
+    SPAWN_TOOL_TEXT_SIZE: RuntimeRef(&X86_RUNTIME_BACKING_SPAWN_TOOL_TEXT_SIZE),
+    SPAWN_TOOL_PATH: RuntimeRef(&X86_RUNTIME_BACKING_SPAWN_TOOL_PATH),
+    SPAWN_TOOL_TEXT: RuntimeRef(&X86_RUNTIME_BACKING_SPAWN_TOOL_TEXT),
     PROCESS_CHILD_CONTEXT_VALID: RuntimeRef(&X86_RUNTIME_BACKING_PROCESS_CHILD_CONTEXT_VALID),
     PROCESS_CHILD_EXECUTION_DIAGNOSTIC: RuntimeRef(
         &X86_RUNTIME_BACKING_PROCESS_CHILD_EXECUTION_DIAGNOSTIC,
@@ -2122,6 +2134,14 @@ static X86_RUNTIME_BACKING_NETWORK_PING_ACTIVE: AtomicU64 = AtomicU64::new(0);
 static X86_RUNTIME_BACKING_NETWORK_PING_RESULT: AtomicU8 = AtomicU8::new(0);
 static X86_RUNTIME_BACKING_NETWORK_DHCP_REQUESTED: AtomicBool = AtomicBool::new(false);
 static X86_RUNTIME_BACKING_NETWORK_DHCP_RESULT: AtomicU8 = AtomicU8::new(0);
+static X86_RUNTIME_BACKING_SPAWN_TOOL_REQUESTED: AtomicBool = AtomicBool::new(false);
+static X86_RUNTIME_BACKING_SPAWN_TOOL_RESULT: AtomicU8 = AtomicU8::new(0);
+static X86_RUNTIME_BACKING_SPAWN_TOOL_PATH_SIZE: AtomicU64 = AtomicU64::new(0);
+static X86_RUNTIME_BACKING_SPAWN_TOOL_TEXT_SIZE: AtomicU64 = AtomicU64::new(0);
+static X86_RUNTIME_BACKING_SPAWN_TOOL_PATH: [AtomicU8; 255] = [const { AtomicU8::new(0) }; 255];
+static X86_RUNTIME_BACKING_SPAWN_TOOL_TEXT: [AtomicU8;
+    ginux_native_abi::NATIVE_TOOL_MAX_TEXT_SIZE] =
+    [const { AtomicU8::new(0) }; ginux_native_abi::NATIVE_TOOL_MAX_TEXT_SIZE];
 static X86_RUNTIME_BACKING_CONTAINER_PULL_REQUESTED: AtomicBool = AtomicBool::new(false);
 static X86_RUNTIME_BACKING_CONTAINER_INSTALL_REQUESTED: AtomicBool = AtomicBool::new(false);
 const DOMAIN_EXEC_ARGUMENT_CAPACITY: usize = 256;
@@ -42897,6 +42917,129 @@ fn network_inventory_call(domain_id: u64, capability: u64, frame: *const UserTra
     }
 }
 
+fn spawn_tool_control(caller_domain: u64, frame: *mut UserTrapFrame, address: u64) -> Option<u64> {
+    const FAILED: u64 = u64::MAX - 2;
+    let mut request = [0_u8; ginux_native_abi::NATIVE_SPAWN_TOOL_REQUEST_SIZE as usize];
+    if !address_space::copy_from_current_user(address, &mut request)
+        || u32::from_le_bytes(request[0..4].try_into().unwrap())
+            != ginux_native_abi::NATIVE_SPAWN_TOOL_REQUEST_SIZE
+        || u16::from_le_bytes(request[4..6].try_into().unwrap())
+            != ginux_native_abi::NATIVE_SPAWN_TOOL_REQUEST_VERSION
+        || request[6..8] != [0, 0]
+    {
+        return Some(FAILED);
+    }
+    let word = |offset: usize| u64::from_le_bytes(request[offset..offset + 8].try_into().unwrap());
+    let (path_address, path_size, text_address, text_size) =
+        (word(8), word(16), word(24), word(32));
+    let Ok(path_size) = usize::try_from(path_size) else {
+        return Some(FAILED);
+    };
+    let Ok(text_size) = usize::try_from(text_size) else {
+        return Some(FAILED);
+    };
+    if path_size == 0
+        || path_size > 255
+        || text_size > ginux_native_abi::NATIVE_TOOL_MAX_TEXT_SIZE
+        || X86_RUNTIME
+            .SPAWN_TOOL_REQUESTED
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+    {
+        return Some(FAILED);
+    }
+    let mut path = [0_u8; 255];
+    let mut text = [0_u8; ginux_native_abi::NATIVE_TOOL_MAX_TEXT_SIZE];
+    // copy_from_current_user rejects empty ranges; empty spawn text
+    // (e.g. login) skips the copy.
+    if !address_space::copy_from_current_user(path_address, &mut path[..path_size])
+        || (text_size != 0
+            && !address_space::copy_from_current_user(text_address, &mut text[..text_size]))
+    {
+        X86_RUNTIME
+            .SPAWN_TOOL_REQUESTED
+            .store(false, Ordering::Release);
+        return Some(FAILED);
+    }
+    for (cell, byte) in X86_RUNTIME.SPAWN_TOOL_PATH[..path_size]
+        .iter()
+        .zip(path[..path_size].iter().copied())
+    {
+        cell.store(byte, Ordering::Release);
+    }
+    for (cell, byte) in X86_RUNTIME.SPAWN_TOOL_TEXT[..text_size]
+        .iter()
+        .zip(text[..text_size].iter().copied())
+    {
+        cell.store(byte, Ordering::Release);
+    }
+    X86_RUNTIME
+        .SPAWN_TOOL_PATH_SIZE
+        .store(path_size as u64, Ordering::Release);
+    X86_RUNTIME
+        .SPAWN_TOOL_TEXT_SIZE
+        .store(text_size as u64, Ordering::Release);
+    X86_RUNTIME.SPAWN_TOOL_RESULT.store(0, Ordering::Release);
+    let Some(frame) = (unsafe { frame.as_mut() }) else {
+        X86_RUNTIME
+            .SPAWN_TOOL_REQUESTED
+            .store(false, Ordering::Release);
+        return Some(FAILED);
+    };
+    if !domain::renew_auxiliary_call_epoch(caller_domain)
+        || !scheduler::suspend_container_lifecycle(
+            frame,
+            USER_CODE_SELECTOR,
+            USER_DATA_SELECTOR,
+            0,
+            active_fs_base(),
+        )
+    {
+        X86_RUNTIME
+            .SPAWN_TOOL_REQUESTED
+            .store(false, Ordering::Release);
+        return Some(FAILED);
+    }
+    None
+}
+
+pub(crate) fn take_tool_spawn_request() -> Option<(
+    [u8; 255],
+    usize,
+    [u8; ginux_native_abi::NATIVE_TOOL_MAX_TEXT_SIZE],
+    usize,
+)> {
+    if !X86_RUNTIME
+        .SPAWN_TOOL_REQUESTED
+        .swap(false, Ordering::AcqRel)
+    {
+        return None;
+    }
+    let path_size = X86_RUNTIME.SPAWN_TOOL_PATH_SIZE.load(Ordering::Acquire) as usize;
+    let text_size = X86_RUNTIME.SPAWN_TOOL_TEXT_SIZE.load(Ordering::Acquire) as usize;
+    let mut path = [0_u8; 255];
+    let mut text = [0_u8; ginux_native_abi::NATIVE_TOOL_MAX_TEXT_SIZE];
+    for (slot, cell) in path.iter_mut().zip(X86_RUNTIME.SPAWN_TOOL_PATH.iter()) {
+        *slot = cell.load(Ordering::Acquire);
+    }
+    for (slot, cell) in text.iter_mut().zip(X86_RUNTIME.SPAWN_TOOL_TEXT.iter()) {
+        *slot = cell.load(Ordering::Acquire);
+    }
+    (path_size <= path.len() && text_size <= text.len())
+        .then_some((path, path_size, text, text_size))
+}
+
+pub(crate) fn complete_tool_spawn(success: bool) {
+    X86_RUNTIME.SPAWN_TOOL_RESULT.store(
+        if success {
+            ginux_native_abi::NATIVE_SPAWN_TOOL_RESULT_COMPLETED as u8
+        } else {
+            ginux_native_abi::NATIVE_SPAWN_TOOL_RESULT_FAILED as u8
+        },
+        Ordering::Release,
+    );
+}
+
 fn container_control(domain_id: u64, capability: u64, frame: *mut UserTrapFrame) -> u64 {
     let Some(frame) = (unsafe { frame.as_mut() }) else {
         return u64::MAX - 2;
@@ -42943,6 +43086,22 @@ fn container_control(domain_id: u64, capability: u64, frame: *mut UserTrapFrame)
             return u64::MAX - 2;
         }
         return u64::MAX;
+    }
+    if operation == control_abi::DOMAIN_SPAWN_TOOL {
+        // Deferred pattern (mirrors network DHCP): stage the request,
+        // suspend init, run the tool from the managed loop where it is
+        // the current thread, then resume init; the outcome is read
+        // back with DOMAIN_SPAWN_TOOL_QUERY.
+        match spawn_tool_control(domain_id, frame, frame.second_argument()) {
+            Some(result) => return result,
+            None => return u64::MAX,
+        }
+    }
+    if operation == control_abi::DOMAIN_SPAWN_TOOL_QUERY {
+        if !domain::renew_auxiliary_call_epoch(domain_id) {
+            return u64::MAX - 2;
+        }
+        return u64::from(X86_RUNTIME.SPAWN_TOOL_RESULT.swap(0, Ordering::AcqRel));
     }
     let Some(mut request) = read_container_request(frame.second_argument()) else {
         return u64::MAX - 2;

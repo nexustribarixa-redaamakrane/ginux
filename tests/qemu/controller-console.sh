@@ -63,7 +63,12 @@ dd if=/dev/zero of="$volume_image" bs=1048576 count=1 2>/dev/null
         'domain start demo' 'domain list' 'domain status demo' 'ls /proc' 'ls /proc/100' ps \
         'domain stop demo' 'domain status demo' \
         'domain start demo' 'domain status demo' 'domain fail demo' \
-        'domain status demo' 'domain start demo' 'domain status demo' unknown; do
+        'domain status demo' 'domain start demo' 'domain status demo' \
+        'init status' 'init singleuser' 'ginux' 'init status' 'init multiuser' 'init status' \
+        'echo hello ginux' 'cat etc/hostname' 'cat etc/os-release' 'cat missing' uname version hostname clear \
+        'cat /proc/1/status' 'cat /proc/999/status' 'login' 'ginux' 'login' 'bogus' \
+        'init 1' 'ginux' 'init status' 'init 3' 'init 9' \
+        'shell' 'echo hi from shell' 'cat etc/hostname' 'exit' unknown; do
         send_command "$command"
     done
     printf 'shutdown\n'
@@ -196,7 +201,28 @@ for expected in \
     '1/' \
     'status' \
     'PID    PPID   STATE  NAME' \
-    '1      0      R      controller' \
+    '1   0   R    init' \
+    'ginux: host init PID 1 published' \
+    'ginux: init PID 1: rc sequence' \
+    'rc: multiuser reached' \
+    'init COMMAND' \
+    'init: PID 1, multiuser' \
+    'ginux: init: single-user (recovery console)' \
+    'login: accepted' \
+    'init: PID 1, single-user' \
+    'ginux: init: multiuser' \
+    'echo [ARGS...]' \
+    'cat PATH' \
+    'hello ginux' \
+    'NAME=Ginux' \
+    'ID=ginux' \
+    'Ginux native' \
+    'cat: no such file or directory' \
+    'Name: init' \
+    'Pid: 1' \
+    'ginux-sh> ' \
+    'hi from shell' \
+    'login: rejected' \
     'demo: stopped' \
     'domain: failure injection rejected' \
     'Error: unknown command' \
@@ -227,7 +253,7 @@ for expected_regex in \
     fi
 done
 
-for rejected in UNVERIFIED POLICY-DENIED UNSUPPORTED; do
+for rejected in UNVERIFIED POLICY-DENIED UNSUPPORTED 'spawn failed'; do
     if grep -Fq "$rejected" "$output_file"; then
         cat "$output_file"
         echo "Controller console test failed: ambiguous Linux ABI result '$rejected' was emitted." >&2
@@ -289,9 +315,21 @@ if [[ "$(grep -Fc 'eth0: DHCP configured 10.0.2.15/24 via 10.0.2.2 DNS 10.0.2.3'
     exit 1
 fi
 
-if grep -qE '^([2-9]|[1-9][0-9]+) +0 +R +controller' "$output_file"; then
+if grep -qE '^([2-9]|[1-9][0-9]+) +0 +R +init' "$output_file"; then
     cat "$output_file"
     echo "Controller console test failed: replacement controller PID was published." >&2
+    exit 1
+fi
+
+if [[ "$(grep -Fc 'login: accepted' "$output_file")" -ne 3 ]]; then
+    cat "$output_file"
+    echo "Controller console test failed: login acceptances missing (singleuser, login, init 1)." >&2
+    exit 1
+fi
+
+if [[ "$(grep -Fc 'login: rejected' "$output_file")" -ne 1 ]]; then
+    cat "$output_file"
+    echo "Controller console test failed: login rejection missing." >&2
     exit 1
 fi
 

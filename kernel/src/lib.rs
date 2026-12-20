@@ -503,7 +503,9 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
     // Wait briefly for timer IRQ to fire.
     let start = arch::current::timer::ticks();
     for _ in 0..5_000_000u64 {
-        if arch::current::timer::ticks() > start { break; }
+        if arch::current::timer::ticks() > start {
+            break;
+        }
         core::hint::spin_loop();
     }
     if arch::current::timer::ticks() > start {
@@ -520,11 +522,20 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         let mut n = virtio_mmio as u64;
         let mut digits = [0u8; 20];
         let mut c = digits.len();
-        if n == 0 { c -= 1; digits[c] = b'0'; }
-        while n != 0 { c -= 1; digits[c] = b'0' + (n % 10) as u8; n /= 10; }
+        if n == 0 {
+            c -= 1;
+            digits[c] = b'0';
+        }
+        while n != 0 {
+            c -= 1;
+            digits[c] = b'0' + (n % 10) as u8;
+            n /= 10;
+        }
         let mut pos = prefix.len();
-        buf[pos..pos + (digits.len()-c)].copy_from_slice(&digits[c..]); pos += digits.len()-c;
-        buf[pos..pos+2].copy_from_slice(b"\r\n"); pos += 2;
+        buf[pos..pos + (digits.len() - c)].copy_from_slice(&digits[c..]);
+        pos += digits.len() - c;
+        buf[pos..pos + 2].copy_from_slice(b"\r\n");
+        pos += 2;
         serial_write_bytes(&buf[..pos]);
     }
     if arch::current::pci::virtio_rng_smoke() {
@@ -563,11 +574,20 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
         let mut n = arch::current::smp::online_count() as u64;
         let mut digits = [0u8; 20];
         let mut c = digits.len();
-        if n == 0 { c -= 1; digits[c] = b'0'; }
-        while n != 0 { c -= 1; digits[c] = b'0' + (n % 10) as u8; n /= 10; }
+        if n == 0 {
+            c -= 1;
+            digits[c] = b'0';
+        }
+        while n != 0 {
+            c -= 1;
+            digits[c] = b'0' + (n % 10) as u8;
+            n /= 10;
+        }
         let mut pos = prefix.len();
-        buf[pos..pos + (digits.len()-c)].copy_from_slice(&digits[c..]); pos += digits.len()-c;
-        buf[pos..pos+2].copy_from_slice(b"\r\n"); pos += 2;
+        buf[pos..pos + (digits.len() - c)].copy_from_slice(&digits[c..]);
+        pos += digits.len() - c;
+        buf[pos..pos + 2].copy_from_slice(b"\r\n");
+        pos += 2;
         serial_write_bytes(&buf[..pos]);
     }
 
@@ -605,7 +625,9 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
             core::arch::asm!("dsb ish", "isb", options(nostack, preserves_flags));
         }
         let ret = arch::current::cpu::architecture::enter_el0_test(code_addr as u64, user_sp);
-        unsafe { arch::current::paging::set_user_block(1, false); }
+        unsafe {
+            arch::current::paging::set_user_block(1, false);
+        }
         {
             let mut buf = [0u8; 80];
             let prefix = b"ginux: aarch64 userspace SVC test exit=";
@@ -613,16 +635,24 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
             let mut n = ret;
             let mut digits = [0u8; 20];
             let mut c = digits.len();
-            if n == 0 { c -= 1; digits[c] = b'0'; }
-            while n != 0 { c -= 1; digits[c] = b'0' + (n % 10) as u8; n /= 10; }
+            if n == 0 {
+                c -= 1;
+                digits[c] = b'0';
+            }
+            while n != 0 {
+                c -= 1;
+                digits[c] = b'0' + (n % 10) as u8;
+                n /= 10;
+            }
             let mut pos = prefix.len();
-            buf[pos..pos + (digits.len()-c)].copy_from_slice(&digits[c..]); pos += digits.len()-c;
-            buf[pos..pos+2].copy_from_slice(b"\r\n"); pos += 2;
+            buf[pos..pos + (digits.len() - c)].copy_from_slice(&digits[c..]);
+            pos += digits.len() - c;
+            buf[pos..pos + 2].copy_from_slice(b"\r\n");
+            pos += 2;
             serial_write_bytes(&buf[..pos]);
         }
     }
 
-    
     // External static AArch64 ELF64 user binary read from the FAT ESP over
     // virtio-blk: real program headers, Linux startup stack
     // (argc/argv/envp), write/exit/brk/mmap syscalls.
@@ -645,9 +675,16 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 match arch::current::cpu::user_elf::load(elf, &[b"hello", b"arg1"], &[b"GINUX=1"]) {
                     Some(image) => {
                         arch::current::cpu::linux_syscall::reset_user_memory();
-                        unsafe { arch::current::paging::set_user_block(1, true); }
-                        let ret = arch::current::cpu::architecture::enter_el0_test(image.entry, image.stack);
-                        unsafe { arch::current::paging::set_user_block(1, false); }
+                        unsafe {
+                            arch::current::paging::set_user_block(1, true);
+                        }
+                        let ret = arch::current::cpu::architecture::enter_el0_test(
+                            image.entry,
+                            image.stack,
+                        );
+                        unsafe {
+                            arch::current::paging::set_user_block(1, false);
+                        }
                         serial_write("ginux: aarch64 elf64 exit=");
                         serial_write_u64(ret);
                         serial_write("\r\n");
@@ -680,9 +717,16 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 match arch::current::cpu::user_elf::load(elf, &[b"abi"], &[b"GINUX=1"]) {
                     Some(image) => {
                         arch::current::cpu::linux_syscall::reset_user_memory();
-                        unsafe { arch::current::paging::set_user_block(1, true); }
-                        let ret = arch::current::cpu::architecture::enter_el0_test(image.entry, image.stack);
-                        unsafe { arch::current::paging::set_user_block(1, false); }
+                        unsafe {
+                            arch::current::paging::set_user_block(1, true);
+                        }
+                        let ret = arch::current::cpu::architecture::enter_el0_test(
+                            image.entry,
+                            image.stack,
+                        );
+                        unsafe {
+                            arch::current::paging::set_user_block(1, false);
+                        }
                         serial_write("ginux: aarch64 abi exit=");
                         serial_write_u64(ret);
                         serial_write("\r\n");
@@ -944,7 +988,10 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 serial_write_u64(length as u64);
                 serial_write("\r\n");
                 let elf = unsafe {
-                    core::slice::from_raw_parts(core::ptr::addr_of!(PREEMPT_ELF) as *const u8, length)
+                    core::slice::from_raw_parts(
+                        core::ptr::addr_of!(PREEMPT_ELF) as *const u8,
+                        length,
+                    )
                 };
                 if let Some(entry) = arch::current::cpu::user_elf::load_segments(elf) {
                     let stack0 = arch::current::cpu::user_elf::build_startup_stack(
@@ -962,9 +1009,14 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
                     if stack0 != 0 && stack1 != 0 {
                         scheduler::aarch64_start_user_preempt_demo(entry, stack0, stack1);
                         arch::current::cpu::linux_syscall::reset_user_memory();
-                        unsafe { arch::current::paging::set_user_block(1, true); }
-                        let _ = arch::current::cpu::architecture::enter_el0_preemptable(entry, stack0);
-                        unsafe { arch::current::paging::set_user_block(1, false); }
+                        unsafe {
+                            arch::current::paging::set_user_block(1, true);
+                        }
+                        let _ =
+                            arch::current::cpu::architecture::enter_el0_preemptable(entry, stack0);
+                        unsafe {
+                            arch::current::paging::set_user_block(1, false);
+                        }
                         let (codes, ticks) = scheduler::aarch64_user_preempt_results();
                         serial_write("ginux: aarch64 user preempt exit0=");
                         serial_write_u64(codes[0]);
@@ -1112,9 +1164,6 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
                         0x6fff_0000,
                     )
                     .unwrap_or(0);
-                    if stack != 0 {
-                        PARENT_ROOT.store(root, core::sync::atomic::Ordering::Release);
-                    }
                     if stack != 0 && arch::current::paging::activate_user_root(root) {
                         arch::current::cpu::linux_syscall::reset_user_memory();
                         arch::current::cpu::native::reset();
@@ -1161,6 +1210,7 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
                         serial_write("ginux: aarch64 init probe exit=");
                         serial_write_u64(status);
                         serial_write("\r\n");
+                        scheduler::aarch64_stop_smp_scheduler_demo();
                     } else {
                         serial_write("ginux: aarch64 init probe setup FAIL\r\n");
                     }
@@ -1320,7 +1370,8 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
     else {
         kernel_fail("ginux: invalid loaded EFI image bounds\r\n");
     };
-    if boot_info.image_base.is_null() || image_end >= arch::current::paging::INITIAL_IDENTITY_LIMIT {
+    if boot_info.image_base.is_null() || image_end >= arch::current::paging::INITIAL_IDENTITY_LIMIT
+    {
         kernel_fail("ginux: loaded EFI image is outside the identity map\r\n");
     }
     let Some(image) = pe::inspect(boot_info.image_base, boot_info.image_size) else {
@@ -4009,7 +4060,8 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 &local_apic,
                 Some(native_volume_run.service_identity),
             );
-            let replacement_volume_quiesced = arch::current::pci::quiesce(virtio_block, virtio_mmio);
+            let replacement_volume_quiesced =
+                arch::current::pci::quiesce(virtio_block, virtio_mmio);
             let replacement_volume_valid =
                 replacement_volume_run.as_ref().is_some_and(|replacement| {
                     replacement.domain != native_volume_run.domain
@@ -5194,9 +5246,28 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 serial_write("ginux: controller failed; restarting control plane\r\n");
                 continue 'managed;
             }
+            // Host init (PID 1, ADR 0005) is relaunched by this kernel
+            // supervisor only a bounded number of times; exhaustion is
+            // fatal and explicit, never a silent hang without PID 1.
+            serial_write("ginux: host init PID 1 exited repeatedly; halting\r\n");
             kernel_fail("ginux: controller recovery budget exhausted\r\n");
         }
         controller_recovery_attempts = 0;
+        if let Some((path, path_size, text, text_size)) =
+            arch::current::cpu::take_tool_spawn_request()
+        {
+            let tool_path = &path[..path_size];
+            let (second, want_console_read) = address_space::tool_spawn_grants(tool_path);
+            let success = address_space::spawn_native_tool(
+                tool_path,
+                &text[..text_size],
+                second,
+                want_console_read,
+            )
+            .is_some();
+            arch::current::cpu::complete_tool_spawn(success);
+            continue 'managed;
+        }
         if arch::current::cpu::take_network_dhcp_request() {
             let success = address_space::configure_native_network_dhcp(
                 &network_image,
@@ -5235,7 +5306,8 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
                 continue 'managed;
             }
             let mut image = [0_u8; control_abi::DOMAIN_MAX_IMAGE_SIZE];
-            let image_size = arch::current::cpu::configured_container_image(&mut image).unwrap_or(0);
+            let image_size =
+                arch::current::cpu::configured_container_image(&mut image).unwrap_or(0);
             let mut downloaded = false;
             let mut cache_hit = false;
             let mut cache_repair = false;
@@ -5369,7 +5441,8 @@ unsafe extern "sysv64" fn kernel_main(boot_info: *const BootInfo) -> ! {
         }
         if arch::current::cpu::take_container_install_request() {
             let mut image = [0_u8; control_abi::DOMAIN_MAX_IMAGE_SIZE];
-            let image_size = arch::current::cpu::configured_container_image(&mut image).unwrap_or(0);
+            let image_size =
+                arch::current::cpu::configured_container_image(&mut image).unwrap_or(0);
             let slot = arch::current::cpu::configured_container_slot();
             let cached_rootfs = slot.is_some_and(published_rootfs::is_installed);
             if !cached_rootfs {
@@ -6045,7 +6118,8 @@ fn serial_write(message: &str) {
     serial_write_bytes(message.as_bytes());
 }
 
-static SERIAL_WRITE_LOCK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static SERIAL_WRITE_LOCK: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 
 fn serial_lock_acquire() {
     while SERIAL_WRITE_LOCK

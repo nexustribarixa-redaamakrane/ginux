@@ -69,7 +69,8 @@ global_asm!(include_str!("../packet-egress-reuse.S"));
 global_asm!(include_str!("../packet-egress-batch.S"));
 
 #[cfg(target_arch = "aarch64")]
-core::arch::global_asm!(r#"
+core::arch::global_asm!(
+    r#"
 .section .text
 .balign 16
 .global ginux_volume_writer_start
@@ -227,7 +228,8 @@ ginux_packet_egress_consumer_start:
 .global ginux_packet_egress_consumer_end
 ginux_packet_egress_consumer_end:
     ret
-"#);
+"#
+);
 
 extern "C" {
     fn ginux_volume_writer_start();
@@ -7929,10 +7931,15 @@ pub(crate) fn run_interactive_controller(image: &crate::native_elf::NativeImage<
     };
     let stack = USER_TEST_ADDRESS
         + (NATIVE_CONTROLLER_IMAGE_PAGES + 1 + NATIVE_CONTROLLER_STACK_PAGES) * PAGE_SIZE;
-    if domain::publish_controller_process(controller).is_none() {
+    let Some(init_pid) = domain::publish_controller_process(controller) else {
         crate::serial_write("ginux: controller process publication failed\r\n");
         return false;
+    };
+    if init_pid != 1 {
+        crate::serial_write("ginux: host init PID 1 publication failed\r\n");
+        return false;
     }
+    crate::serial_write("ginux: host init PID 1 published\r\n");
     if !register_address_space(controller, AuxiliaryAddressSpace::Controller(space)) {
         crate::serial_write("ginux: controller address-space registration failed\r\n");
         return false;
@@ -8368,6 +8375,212 @@ fn run_native_graphics_service(
         return None;
     }
     Some(identity)
+}
+
+/// Spawn a standalone native tool from the measured root on behalf of
+/// the controller (host init), run it with a console WRITE-only grant,
+/// and return its lifecycle exit detail on clean completion. Runs from
+/// the kernel managed loop (the tool must be the current thread for
+/// `activate_user_root`); the controller trap defers here via the
+/// spawn-request slot. Mirrors the boot-proof launch pattern
+/// (`run_native_graphics_service`); see `specs/host/init-v0.md`.
+pub(crate) enum ToolSecondGrant {
+    None,
+    RootRead,
+    HostRead,
+    HostManage,
+}
+
+/// Per-tool spawn grant policy, derived from the measured-root path
+/// (shared by the managed loop and the nested-spawn loop).
+pub(crate) fn tool_spawn_grants(path: &[u8]) -> (ToolSecondGrant, bool) {
+    if path == b"native/base-cat" || path == b"native/base-ls" || path == b"native/base-login" {
+        (ToolSecondGrant::RootRead, path == b"native/base-login")
+    } else if path == b"native/base-ps" || path == b"native/base-proc" {
+        (ToolSecondGrant::HostRead, false)
+    } else if path == b"native/base-shell" {
+        (ToolSecondGrant::HostManage, true)
+    } else {
+        (ToolSecondGrant::None, false)
+    }
+}
+
+const TOOL_SPAWN_MAX_DEPTH: usize = 4;
+
+pub(crate) fn spawn_native_tool(
+    path: &[u8],
+    text: &[u8],
+    second: ToolSecondGrant,
+    want_console_read: bool,
+) -> Option<u64> {
+    spawn_native_tool_depth(path, text, second, want_console_read, 0)
+}
+
+fn spawn_native_tool_depth(
+    path: &[u8],
+    text: &[u8],
+    second: ToolSecondGrant,
+    want_console_read: bool,
+    depth: usize,
+) -> Option<u64> {
+    if depth >= TOOL_SPAWN_MAX_DEPTH {
+        return None;
+    }
+    let node = crate::initramfs::published_regular_file_node(path)?;
+    let bytes = crate::initramfs::published_file_by_node(node)?;
+    let image = crate::native_elf::inspect(bytes)?;
+    if image.page_count()? > NATIVE_SERVICE_IMAGE_PAGES {
+        return None;
+    }
+    let rights = crate::capability::Rights::WRITE;
+    let console_rights = if want_console_read {
+        rights.union(crate::capability::Rights::READ)
+    } else {
+        rights
+    };
+    let (second_root_index, second_object, second_rights) = match second {
+        ToolSecondGrant::RootRead => (
+            4,
+            crate::control_abi::ROOT_OBJECT,
+            crate::capability::Rights::READ,
+        ),
+        ToolSecondGrant::HostRead => (0, 1, crate::capability::Rights::READ),
+        ToolSecondGrant::HostManage => (0, 1, crate::capability::Rights::MANAGE),
+        ToolSecondGrant::None => (0, 0, crate::capability::Rights::READ),
+    };
+    let auxiliary = if matches!(second, ToolSecondGrant::None) {
+        domain::initialize_boot_auxiliary_service(1, 2, console_rights)?
+    } else {
+        domain::initialize_boot_auxiliary_service_with_two_grants(
+            1,
+            2,
+            console_rights,
+            second_root_index,
+            second_object,
+            second_rights,
+        )?
+    };
+    let root_handle = if matches!(second, ToolSecondGrant::None) {
+        None
+    } else {
+        domain::auxiliary_boot_handle(auxiliary, 1)
+    };
+    let (Some(handle), Some(identity), Some(owner)) = (
+        domain::auxiliary_boot_handle(auxiliary, 0),
+        domain::domain_service_identity(auxiliary),
+        memory::FrameOwner::domain(auxiliary),
+    ) else {
+        return None;
+    };
+    if !domain::handle_permits(auxiliary, handle, 2, console_rights)
+        || domain::handle_permits(auxiliary, handle, 1, crate::capability::Rights::MANAGE)
+        || (!want_console_read
+            && domain::handle_permits(auxiliary, handle, 2, crate::capability::Rights::READ))
+    {
+        return None;
+    }
+    if !matches!(second, ToolSecondGrant::None) {
+        let second_handle = root_handle?;
+        let (object, grant_rights) = match second {
+            ToolSecondGrant::RootRead => (
+                crate::control_abi::ROOT_OBJECT,
+                crate::capability::Rights::READ,
+            ),
+            ToolSecondGrant::HostRead => (1, crate::capability::Rights::READ),
+            ToolSecondGrant::HostManage => (1, crate::capability::Rights::MANAGE),
+            ToolSecondGrant::None => unreachable!(),
+        };
+        if !domain::handle_permits(auxiliary, second_handle, object, grant_rights)
+            || domain::handle_permits(
+                auxiliary,
+                second_handle,
+                object,
+                crate::capability::Rights::WRITE,
+            )
+            || (matches!(second, ToolSecondGrant::HostRead)
+                && domain::handle_permits(
+                    auxiliary,
+                    second_handle,
+                    object,
+                    crate::capability::Rights::MANAGE,
+                ))
+        {
+            return None;
+        }
+    }
+    let kernel_root = current_root();
+    let space = NativeServiceAddressSpace::new(kernel_root, owner, &image)?;
+    let boot =
+        ginux_native_abi::NativeToolBootV0::new_with_root(handle, root_handle.unwrap_or(0), text);
+    if !space.layout_is_valid(&image)
+        || !space.relocations_are_valid(&image)
+        || !space.write_boot_info_value(boot)
+        || memory::owner_live_frame_count(owner) != Some(NATIVE_SERVICE_FRAME_COUNT)
+    {
+        let _ = space.release();
+        return None;
+    }
+    let root = space.root;
+    let entry = usize::try_from(space.entry).ok()?;
+    let boot_info = USER_TEST_ADDRESS
+        + NativeServiceAddressSpace::<NATIVE_SERVICE_IMAGE_PAGES, NATIVE_SERVICE_FRAME_COUNT, 2>::BOOT_INFO_PAGE
+            * PAGE_SIZE;
+    let stack = USER_TEST_ADDRESS + (NATIVE_SERVICE_IMAGE_PAGES + 1 + 2) * PAGE_SIZE;
+    // Unlike the boot proofs (which run before the controller exists),
+    // spawn runs with the controller registered, so completion must
+    // return the registry to its pre-spawn baseline, not to zero.
+    let baseline_registered = registered_auxiliary_address_space_count();
+    if !register_address_space(auxiliary, AuxiliaryAddressSpace::Native(space)) {
+        return None;
+    }
+    if !scheduler::queue_auxiliary(auxiliary, root, entry, stack, handle) {
+        let _ = release_auxiliary_address_space(auxiliary);
+        return None;
+    }
+    if !cpu::activate_user_root(root) {
+        let _ = scheduler::cancel_auxiliary(auxiliary);
+        let _ = release_auxiliary_address_space(auxiliary);
+        return None;
+    }
+    cpu::execute_native_auxiliary(entry, stack, boot_info as u64, handle, auxiliary, identity);
+    // Nested spawn (Gate 64): if the tool suspended itself to spawn a
+    // child, there is no lifecycle event yet. Run the child, record
+    // its outcome, resume the parent, and repeat until it exits.
+    let mut event = domain::take_lifecycle_event();
+    while event.is_none() {
+        let (child_path, child_path_size, child_text, child_text_size) =
+            crate::arch::current::cpu::take_tool_spawn_request()?;
+        let (child_second, child_console_read) = tool_spawn_grants(&child_path[..child_path_size]);
+        let child_ok = spawn_native_tool_depth(
+            &child_path[..child_path_size],
+            &child_text[..child_text_size],
+            child_second,
+            child_console_read,
+            depth + 1,
+        )
+        .is_some();
+        crate::arch::current::cpu::complete_tool_spawn(child_ok);
+        if !cpu::resume_native_controller(auxiliary) {
+            return None;
+        }
+        event = domain::take_lifecycle_event();
+    }
+    let valid = current_root() == kernel_root
+        && scheduler::current_domain().is_none()
+        && registered_auxiliary_address_space_count() == baseline_registered
+        && memory::owner_live_frame_count(owner) == Some(0)
+        && domain::domain_is_retired(auxiliary)
+        && event
+            == Some((auxiliary << 8) | u64::from(crate::control_abi::LIFECYCLE_AUXILIARY_EXITED))
+        && domain::last_lifecycle_event_audit().is_some_and(|(kind, audited, _)| {
+            kind == crate::control_abi::LIFECYCLE_AUXILIARY_EXITED && audited == auxiliary
+        })
+        && domain::last_lifecycle_event_detail()
+            == Some(ginux_native_abi::NATIVE_SERVICE_EXIT_COMPLETED)
+        && domain::last_lifecycle_event_has_fault() == Some(false)
+        && domain::last_lifecycle_service_identity() == Some(identity)
+        && domain::take_lifecycle_event().is_none();
+    valid.then_some(u64::from(ginux_native_abi::NATIVE_SERVICE_EXIT_COMPLETED))
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]

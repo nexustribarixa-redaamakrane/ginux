@@ -29,7 +29,12 @@ fn read_u16(sector: &[u8], offset: usize) -> u16 {
 }
 
 fn read_u32(sector: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes([sector[offset], sector[offset + 1], sector[offset + 2], sector[offset + 3]])
+    u32::from_le_bytes([
+        sector[offset],
+        sector[offset + 1],
+        sector[offset + 2],
+        sector[offset + 3],
+    ])
 }
 
 struct Bpb {
@@ -126,7 +131,11 @@ impl FatVolume {
             fat_start: base_lba + bpb.reserved,
             root_start: base_lba + bpb.reserved + bpb.fat_count * bpb.fat_size,
             root_sectors,
-            root_cluster: if bpb.root_cluster == 0 { 2 } else { bpb.root_cluster },
+            root_cluster: if bpb.root_cluster == 0 {
+                2
+            } else {
+                bpb.root_cluster
+            },
             data_start: base_lba + data_start,
             sectors_per_cluster: bpb.sectors_per_cluster,
             fat_type,
@@ -134,7 +143,9 @@ impl FatVolume {
         })
     }
 
-    pub(crate) fn fat_type(&self) -> u8 { self.fat_type }
+    pub(crate) fn fat_type(&self) -> u8 {
+        self.fat_type
+    }
 
     fn next_cluster<R: SectorReader>(&mut self, reader: &mut R, cluster: u32) -> Option<u32> {
         if cluster < 2 || cluster > self.cluster_count + 1 {
@@ -154,7 +165,11 @@ impl FatVolume {
         let value = match self.fat_type {
             12 => {
                 let word = data[offset] as u32 | (data[offset + 1] as u32) << 8;
-                if cluster & 1 == 0 { word & 0x0fff } else { (word >> 4) & 0x0fff }
+                if cluster & 1 == 0 {
+                    word & 0x0fff
+                } else {
+                    (word >> 4) & 0x0fff
+                }
             }
             16 => read_u16(&data, offset) as u32,
             _ => read_u32(&data, offset) & 0x0fff_ffff,
@@ -208,7 +223,11 @@ impl FatVolume {
         None
     }
 
-    fn scan_directory_sector(&self, sector: &[u8; SECTOR_SIZE], name: &[u8; 11]) -> Option<(u32, u32)> {
+    fn scan_directory_sector(
+        &self,
+        sector: &[u8; SECTOR_SIZE],
+        name: &[u8; 11],
+    ) -> Option<(u32, u32)> {
         for entry in sector.chunks_exact(DIR_ENTRY_SIZE) {
             if entry[0] == 0x00 {
                 return None;

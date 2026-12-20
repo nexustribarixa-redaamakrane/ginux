@@ -20,8 +20,18 @@ if cargo run --quiet --package ginux-manifest-tool -- \
     target/x86_64-unknown-none/release/ginux-network-service-runtime \
     target/x86_64-unknown-none/release/ginux-protocol-service-runtime \
     target/x86_64-unknown-none/release/ginux-volume-service-runtime \
+    target/x86_64-unknown-none/release/ginux-graphics-service-runtime \
     "$bad_profile" \
-    "$test_dir/generated.rs" >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+    "$test_dir/generated.rs" \
+    target/x86_64-unknown-none/release/ginux-base-echo-runtime \
+    target/x86_64-unknown-none/release/ginux-base-cat-runtime \
+    target/x86_64-unknown-none/release/ginux-base-ls-runtime \
+    target/x86_64-unknown-none/release/ginux-base-login-runtime \
+    target/x86_64-unknown-none/release/ginux-base-uname-runtime \
+    target/x86_64-unknown-none/release/ginux-base-clear-runtime \
+    target/x86_64-unknown-none/release/ginux-base-ps-runtime \
+    target/x86_64-unknown-none/release/ginux-base-proc-runtime \
+    target/x86_64-unknown-none/release/ginux-base-shell-runtime >"$test_dir/stdout" 2>"$test_dir/stderr"; then
     echo "Malformed container configuration was accepted" >&2
     exit 1
 fi

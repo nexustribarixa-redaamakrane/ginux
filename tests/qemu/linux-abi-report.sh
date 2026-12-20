@@ -78,7 +78,7 @@ for expected in \
     'NAME/IDENTIFIER' \
     'Summary: 70 pass, 279 fail, 49 policy-exempt, 398 total' \
     'PASS = verified; FAIL = incomplete or unsupported; POLICY-EXEMPT = deliberately denied.' \
-    '1      0      R      controller' \
+    '1   0   R    init' \
     'Shutting down Ginux.'; do
     if ! grep -Fq "$expected" "$output_file"; then
         cat "$output_file"

@@ -24,6 +24,15 @@ const NETWORK_SERVICE_MAX_SIZE: usize = 512 * 1024;
 const PROTOCOL_SERVICE_MAX_SIZE: usize = 64 * 1024;
 const VOLUME_SERVICE_MAX_SIZE: usize = 64 * 1024;
 const GRAPHICS_SERVICE_MAX_SIZE: usize = 64 * 1024;
+const BASE_ECHO_MAX_SIZE: usize = 64 * 1024;
+const BASE_CAT_MAX_SIZE: usize = 64 * 1024;
+const BASE_LS_MAX_SIZE: usize = 64 * 1024;
+const BASE_LOGIN_MAX_SIZE: usize = 64 * 1024;
+const BASE_UNAME_MAX_SIZE: usize = 64 * 1024;
+const BASE_CLEAR_MAX_SIZE: usize = 64 * 1024;
+const BASE_PS_MAX_SIZE: usize = 64 * 1024;
+const BASE_PROC_MAX_SIZE: usize = 64 * 1024;
+const BASE_SHELL_MAX_SIZE: usize = 64 * 1024;
 const CONTROLLER_RUNTIME_MAX_SIZE: usize = 128 * 1024;
 const ROOT_IMAGE_MAX_SIZE: usize = 192 * 4096;
 const DEVELOPMENT_SEED: [u8; 32] = [
@@ -33,9 +42,9 @@ const DEVELOPMENT_SEED: [u8; 32] = [
 
 fn main() {
     let arguments: Vec<String> = env::args().collect();
-    if arguments.len() != 12 {
+    if arguments.len() != 21 {
         fail(
-            "usage: ginux-manifest-tool MANIFEST_CONFIG BUNDLE_HEX ROOT_IMAGE LINUX_ARTIFACTS CONTROLLER_RUNTIME NETWORK_SERVICE PROTOCOL_SERVICE VOLUME_SERVICE GRAPHICS_SERVICE SYSTEM_PROFILE OUTPUT_RS",
+            "usage: ginux-manifest-tool MANIFEST_CONFIG BUNDLE_HEX ROOT_IMAGE LINUX_ARTIFACTS CONTROLLER_RUNTIME NETWORK_SERVICE PROTOCOL_SERVICE VOLUME_SERVICE GRAPHICS_SERVICE SYSTEM_PROFILE OUTPUT_RS BASE_ECHO BASE_CAT BASE_LS BASE_LOGIN BASE_UNAME BASE_CLEAR BASE_PS BASE_PROC BASE_SHELL",
         );
     }
     let config = fs::read_to_string(&arguments[1]).unwrap_or_else(|error| {
@@ -70,6 +79,42 @@ fn main() {
     if graphics_service.is_empty() || graphics_service.len() > GRAPHICS_SERVICE_MAX_SIZE {
         fail("graphics service must contain 1 through 65536 bytes");
     }
+    let base_echo = read_root_artifact(Path::new(&arguments[12]));
+    if base_echo.is_empty() || base_echo.len() > BASE_ECHO_MAX_SIZE {
+        fail("base echo tool must contain 1 through 65536 bytes");
+    }
+    let base_cat = read_root_artifact(Path::new(&arguments[13]));
+    if base_cat.is_empty() || base_cat.len() > BASE_CAT_MAX_SIZE {
+        fail("base cat tool must contain 1 through 65536 bytes");
+    }
+    let base_ls = read_root_artifact(Path::new(&arguments[14]));
+    if base_ls.is_empty() || base_ls.len() > BASE_LS_MAX_SIZE {
+        fail("base ls tool must contain 1 through 65536 bytes");
+    }
+    let base_login = read_root_artifact(Path::new(&arguments[15]));
+    if base_login.is_empty() || base_login.len() > BASE_LOGIN_MAX_SIZE {
+        fail("base login tool must contain 1 through 65536 bytes");
+    }
+    let base_uname = read_root_artifact(Path::new(&arguments[16]));
+    if base_uname.is_empty() || base_uname.len() > BASE_UNAME_MAX_SIZE {
+        fail("base uname tool must contain 1 through 65536 bytes");
+    }
+    let base_clear = read_root_artifact(Path::new(&arguments[17]));
+    if base_clear.is_empty() || base_clear.len() > BASE_CLEAR_MAX_SIZE {
+        fail("base clear tool must contain 1 through 65536 bytes");
+    }
+    let base_ps = read_root_artifact(Path::new(&arguments[18]));
+    if base_ps.is_empty() || base_ps.len() > BASE_PS_MAX_SIZE {
+        fail("base ps tool must contain 1 through 65536 bytes");
+    }
+    let base_proc = read_root_artifact(Path::new(&arguments[19]));
+    if base_proc.is_empty() || base_proc.len() > BASE_PROC_MAX_SIZE {
+        fail("base proc tool must contain 1 through 65536 bytes");
+    }
+    let base_shell = read_root_artifact(Path::new(&arguments[20]));
+    if base_shell.is_empty() || base_shell.len() > BASE_SHELL_MAX_SIZE {
+        fail("base shell tool must contain 1 through 65536 bytes");
+    }
     let system_profile = fs::read(&arguments[10]).unwrap_or_else(|error| {
         fail(&format!("cannot read {}: {error}", arguments[10]));
     });
@@ -80,6 +125,15 @@ fn main() {
         &protocol_service,
         &volume_service,
         &graphics_service,
+        &base_echo,
+        &base_cat,
+        &base_ls,
+        &base_login,
+        &base_uname,
+        &base_clear,
+        &base_ps,
+        &base_proc,
+        &base_shell,
         &system_profile,
     );
     if root_image.len() > ROOT_IMAGE_MAX_SIZE {
@@ -136,12 +190,22 @@ fn main() {
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_initramfs(
     linux_artifacts: &str,
     network_service: &[u8],
     protocol_service: &[u8],
     volume_service: &[u8],
     graphics_service: &[u8],
+    base_echo: &[u8],
+    base_cat: &[u8],
+    base_ls: &[u8],
+    base_login: &[u8],
+    base_uname: &[u8],
+    base_clear: &[u8],
+    base_ps: &[u8],
+    base_proc: &[u8],
+    base_shell: &[u8],
     system_profile: &[u8],
 ) -> Vec<u8> {
     let artifacts = Path::new(linux_artifacts);
@@ -172,6 +236,7 @@ fn build_initramfs(
             &b"NAME=Ginux\nID=ginux\n"[..],
         ),
         (12, 0o100555, "etc/motd", &b"Welcome to Ginux\n"[..]),
+        (35, 0o100555, "etc/ginux-runlevel", &b"multi\n"[..]),
         (19, 0o040555, "bin", &b""[..]),
         (23, 0o040555, "sbin", &b""[..]),
         (22, 0o100444, "etc/ginux-system-profile", system_profile),
@@ -191,6 +256,15 @@ fn build_initramfs(
         (26, "native/network", network_service),
         (27, "native/protocol", protocol_service),
         (28, "native/graphics", graphics_service),
+        (31, "native/base-echo", base_echo),
+        (32, "native/base-cat", base_cat),
+        (33, "native/base-ls", base_ls),
+        (34, "native/base-login", base_login),
+        (36, "native/base-uname", base_uname),
+        (37, "native/base-clear", base_clear),
+        (38, "native/base-ps", base_ps),
+        (39, "native/base-proc", base_proc),
+        (40, "native/base-shell", base_shell),
     ] {
         append_newc_entry(&mut archive, inode, 0o100555, name, data);
     }

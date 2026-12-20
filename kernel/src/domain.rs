@@ -3197,7 +3197,17 @@ pub(crate) fn publish_controller_process(domain_raw: u64) -> Option<u32> {
     let id = decode_id(domain_raw)?;
     let manager = global_manager_mut()?;
     let pid = manager.next_host_pid;
-    if pid == 0 {
+    // Host init contract (ADR 0005): the controller is promoted to host
+    // PID 1. PID 1 must never be consumed by anything else first, and no
+    // other domain may already hold it; fail closed rather than publish
+    // init under a different identity.
+    if pid != 1
+        || manager
+            .domains
+            .iter()
+            .flatten()
+            .any(|domain| domain.host_pid == Some(1))
+    {
         return None;
     }
     let domain = manager.domain(id)?;

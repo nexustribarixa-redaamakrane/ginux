@@ -26,12 +26,21 @@ CONTROLLER_RUNTIME := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-controller-runtim
 NETWORK_SERVICE := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-network-service-runtime
 PROTOCOL_SERVICE := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-protocol-service-runtime
 GRAPHICS_SERVICE := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-graphics-service-runtime
+BASE_ECHO_SERVICE := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-base-echo-runtime
+BASE_CAT_SERVICE := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-base-cat-runtime
+BASE_LS_SERVICE := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-base-ls-runtime
+BASE_LOGIN_SERVICE := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-base-login-runtime
+BASE_UNAME_SERVICE := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-base-uname-runtime
+BASE_CLEAR_SERVICE := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-base-clear-runtime
+BASE_PS_SERVICE := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-base-ps-runtime
+BASE_PROC_SERVICE := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-base-proc-runtime
+BASE_SHELL_SERVICE := target/$(KERNEL_TARGET)/$(PROFILE)/ginux-base-shell-runtime
 INITRAMFS := build/initramfs-v0.cpio
 SYSTEM_PROFILE := profiles/minimal-system-v0/profile.tsv
 
 .DEFAULT_GOAL := help
 
-.PHONY: help doctor manifest system-image test-aarch64-smoke test-alpine test-rocky-shell test-rocky-dnf test-multi-domain test-linux-abi test-linux-runtime test-storage test-oci-cache test-smp test-rocky-smp-futex test-rocky-smp-shared-page test-rocky-smp-thread-context probe-rocky-systemd test-rocky-systemd test-rocky-detached test-domain-responsiveness test-controller-graphics-runtime test-controller-display-input test-native-display-protocol test-controller-seat-leases test-native-windowing test-native-windowing-screenshots test-graphical-controller test-controller-console test-domain-display-bridge test-linux-wayland-domain test-domain-desktop-experience test-controller-desktop-recovery test-controller-desktop-stress test-controller-desktop-visible test-controller-desktop-latency test-controller-desktop-all test-controller-desktop-performance run-gui observe-boot benchmark-rocky-systemd benchmark-prepare-linux benchmark-prepare-ginux benchmark-linux-comparison benchmark-ginux-boot benchmark-boot-comparison benchmark-ginux-sysbench benchmark-compare benchmark-topology-matrix benchmark-topology-compare profile-rocky-systemd rocky-image rocky-image-check linux-probe controller-runtime network-service protocol-service graphics-service volume-service abi-conformance architecture-check linux-compat-check build build-verification build-linux-profile stack-symbols check-stack-symbols run reset-storage test test-qemu-smoke test-efi-load-above-4g test-c1 test-c2 fmt gate clean
+.PHONY: help doctor manifest system-image test-aarch64-smoke test-alpine test-rocky-shell test-rocky-dnf test-multi-domain test-linux-abi test-linux-runtime test-storage test-oci-cache test-smp test-rocky-smp-futex test-rocky-smp-shared-page test-rocky-smp-thread-context probe-rocky-systemd test-rocky-systemd test-rocky-detached test-domain-responsiveness test-controller-graphics-runtime test-controller-display-input test-native-display-protocol test-controller-seat-leases test-native-windowing test-native-windowing-screenshots test-graphical-controller test-controller-console test-domain-display-bridge test-linux-wayland-domain test-domain-desktop-experience test-controller-desktop-recovery test-controller-desktop-stress test-controller-desktop-visible test-controller-desktop-latency test-controller-desktop-all test-controller-desktop-performance run-gui observe-boot benchmark-rocky-systemd benchmark-prepare-linux benchmark-prepare-ginux benchmark-linux-comparison benchmark-ginux-boot benchmark-boot-comparison benchmark-ginux-sysbench benchmark-compare benchmark-topology-matrix benchmark-topology-compare profile-rocky-systemd rocky-image rocky-image-check linux-probe controller-runtime network-service protocol-service graphics-service volume-service base-echo-service base-cat-service base-ls-service base-login-service base-uname-service base-clear-service base-ps-service base-proc-service base-shell-service abi-conformance architecture-check linux-compat-check build build-verification build-linux-profile stack-symbols check-stack-symbols run reset-storage test test-qemu-smoke test-efi-load-above-4g test-c1 test-c2 fmt gate clean
 
 help:
 	@echo "Ginux development targets"
@@ -102,9 +111,9 @@ help:
 doctor:
 	@tools/qemu/doctor.sh
 
-manifest: linux-probe controller-runtime network-service protocol-service graphics-service volume-service
+manifest: linux-probe controller-runtime network-service protocol-service graphics-service volume-service base-echo-service base-cat-service base-ls-service base-login-service base-uname-service base-clear-service base-ps-service base-proc-service base-shell-service
 	@mkdir -p "$(dir $(INITRAMFS))"
-	@cargo run --quiet --package ginux-manifest-tool -- boot/manifest-v0.conf control-plane/bootstrap.hex "$(INITRAMFS)" "$(LINUX_DYNAMIC_DIR)" "$(CONTROLLER_RUNTIME)" "$(NETWORK_SERVICE)" "$(PROTOCOL_SERVICE)" "$(VOLUME_SERVICE)" "$(GRAPHICS_SERVICE)" "$(SYSTEM_PROFILE)" boot/efi/src/generated_boot.rs
+	@cargo run --quiet --package ginux-manifest-tool -- boot/manifest-v0.conf control-plane/bootstrap.hex "$(INITRAMFS)" "$(LINUX_DYNAMIC_DIR)" "$(CONTROLLER_RUNTIME)" "$(NETWORK_SERVICE)" "$(PROTOCOL_SERVICE)" "$(VOLUME_SERVICE)" "$(GRAPHICS_SERVICE)" "$(SYSTEM_PROFILE)" boot/efi/src/generated_boot.rs "$(BASE_ECHO_SERVICE)" "$(BASE_CAT_SERVICE)" "$(BASE_LS_SERVICE)" "$(BASE_LOGIN_SERVICE)" "$(BASE_UNAME_SERVICE)" "$(BASE_CLEAR_SERVICE)" "$(BASE_PS_SERVICE)" "$(BASE_PROC_SERVICE)" "$(BASE_SHELL_SERVICE)"
 	@test -s "$(INITRAMFS)"
 
 system-image: manifest
@@ -131,28 +140,73 @@ linux-probe:
 	@test -f "$(LINUX_DYNAMIC_DIR)/linux-system-init.elf"
 	@echo "Built $(LINUX_PROBE) and $(LINUX_DYNAMIC_DIR)"
 
+base-uname-service:
+	@cargo build --package ginux-base-uname-runtime --target $(KERNEL_TARGET) $(CARGO_PROFILE_FLAG)
+	@test -f "$(BASE_UNAME_SERVICE)"
+	@echo "Built $(BASE_UNAME_SERVICE)"
+
+base-shell-service:
+	@cargo build --package ginux-base-shell-runtime --target $(KERNEL_TARGET) $(CARGO_PROFILE_FLAG)
+	@test -f "$(BASE_SHELL_SERVICE)"
+	@echo "Built $(BASE_SHELL_SERVICE)"
+
+base-proc-service:
+	@cargo build --package ginux-base-proc-runtime --target $(KERNEL_TARGET) $(CARGO_PROFILE_FLAG)
+	@test -f "$(BASE_PROC_SERVICE)"
+	@echo "Built $(BASE_PROC_SERVICE)"
+
+base-ps-service:
+	@cargo build --package ginux-base-ps-runtime --target $(KERNEL_TARGET) $(CARGO_PROFILE_FLAG)
+	@test -f "$(BASE_PS_SERVICE)"
+	@echo "Built $(BASE_PS_SERVICE)"
+
+base-clear-service:
+	@cargo build --package ginux-base-clear-runtime --target $(KERNEL_TARGET) $(CARGO_PROFILE_FLAG)
+	@test -f "$(BASE_CLEAR_SERVICE)"
+	@echo "Built $(BASE_CLEAR_SERVICE)"
+
+base-login-service:
+	@cargo build --package ginux-base-login-runtime --target $(KERNEL_TARGET) $(CARGO_PROFILE_FLAG)
+	@test -f "$(BASE_LOGIN_SERVICE)"
+	@echo "Built $(BASE_LOGIN_SERVICE)"
+
+base-ls-service:
+	@cargo build --package ginux-base-ls-runtime --target $(KERNEL_TARGET) $(CARGO_PROFILE_FLAG)
+	@test -f "$(BASE_LS_SERVICE)"
+	@echo "Built $(BASE_LS_SERVICE)"
+
+base-cat-service:
+	@cargo build --package ginux-base-cat-runtime --target $(KERNEL_TARGET) $(CARGO_PROFILE_FLAG)
+	@test -f "$(BASE_CAT_SERVICE)"
+	@echo "Built $(BASE_CAT_SERVICE)"
+
+base-echo-service:
+	@cargo build --package ginux-base-echo-runtime --target $(KERNEL_TARGET) $(CARGO_PROFILE_FLAG)
+	@test -f "$(BASE_ECHO_SERVICE)"
+	@echo "Built $(BASE_ECHO_SERVICE)"
+
 volume-service:
-	@cargo build --package ginux-volume-service-runtime --target  $(CARGO_PROFILE_FLAG)
+	@cargo build --package ginux-volume-service-runtime --target $(KERNEL_TARGET) $(CARGO_PROFILE_FLAG)
 	@test -f "$(VOLUME_SERVICE)"
 	@echo "Built $(VOLUME_SERVICE)"
 
 controller-runtime:
-	@cargo build --package ginux-controller-runtime --target  $(CARGO_PROFILE_FLAG)
+	@cargo build --package ginux-controller-runtime --target $(KERNEL_TARGET) $(CARGO_PROFILE_FLAG)
 	@test -f "$(CONTROLLER_RUNTIME)"
 	@echo "Built $(CONTROLLER_RUNTIME)"
 
 network-service:
-	@cargo build --package ginux-network-service-runtime --target  $(CARGO_PROFILE_FLAG)
+	@cargo build --package ginux-network-service-runtime --target $(KERNEL_TARGET) $(CARGO_PROFILE_FLAG)
 	@test -f "$(NETWORK_SERVICE)"
 	@echo "Built $(NETWORK_SERVICE)"
 
 protocol-service:
-	@cargo build --package ginux-protocol-service-runtime --target  $(CARGO_PROFILE_FLAG)
+	@cargo build --package ginux-protocol-service-runtime --target $(KERNEL_TARGET) $(CARGO_PROFILE_FLAG)
 	@test -f "$(PROTOCOL_SERVICE)"
 	@echo "Built $(PROTOCOL_SERVICE)"
 
 graphics-service:
-	@cargo build --package ginux-graphics-service-runtime --target  $(CARGO_PROFILE_FLAG)
+	@cargo build --package ginux-graphics-service-runtime --target $(KERNEL_TARGET) $(CARGO_PROFILE_FLAG)
 	@test -f "$(GRAPHICS_SERVICE)"
 	@echo "Built $(GRAPHICS_SERVICE)"
 
@@ -407,7 +461,7 @@ check: manifest architecture-check linux-compat-check
 	@$(MAKE) check-file-lock
 	@$(MAKE) check-scheduler
 	@cargo clippy --package ginux-boot --target $(TARGET) -- -D warnings
-	@cargo clippy --package ginux-kernel --target  -- -D warnings
+	@cargo clippy --package ginux-kernel --target $(KERNEL_TARGET) -- -D warnings
 	@cargo clippy --package ginux-native-abi -- -D warnings
 	@cargo test --package ginux-native-abi
 	@cargo clippy --package ginux-kernel-policy -- -D warnings
@@ -423,17 +477,26 @@ check: manifest architecture-check linux-compat-check
 	@cargo test --package ginux-image-store
 	@cargo clippy --package ginux-runtime-memory -- -D warnings
 	@cargo test --package ginux-runtime-memory
-	@cargo clippy --package ginux-controller-runtime --target  -- -D warnings
+	@cargo clippy --package ginux-controller-runtime --target $(KERNEL_TARGET) -- -D warnings
 	@cargo clippy --package ginux-protocol-state -- -D warnings
 	@cargo test --package ginux-protocol-state
 	@cargo clippy --package ginux-volume-format -- -D warnings
 	@cargo test --package ginux-volume-format
 	@cargo clippy --package ginux-volume-service -- -D warnings
 	@cargo test --package ginux-volume-service
-	@cargo clippy --package ginux-network-service-runtime --target  -- -D warnings
-	@cargo clippy --package ginux-protocol-service-runtime --target  -- -D warnings
-	@cargo clippy --package ginux-graphics-service-runtime --target  -- -D warnings
-	@cargo clippy --package ginux-volume-service-runtime --target  -- -D warnings
+	@cargo clippy --package ginux-network-service-runtime --target $(KERNEL_TARGET) -- -D warnings
+	@cargo clippy --package ginux-protocol-service-runtime --target $(KERNEL_TARGET) -- -D warnings
+	@cargo clippy --package ginux-graphics-service-runtime --target $(KERNEL_TARGET) -- -D warnings
+	@cargo clippy --package ginux-volume-service-runtime --target $(KERNEL_TARGET) -- -D warnings
+	@cargo clippy --package ginux-base-echo-runtime --target $(KERNEL_TARGET) -- -D warnings
+	@cargo clippy --package ginux-base-cat-runtime --target $(KERNEL_TARGET) -- -D warnings
+	@cargo clippy --package ginux-base-ls-runtime --target $(KERNEL_TARGET) -- -D warnings
+	@cargo clippy --package ginux-base-login-runtime --target $(KERNEL_TARGET) -- -D warnings
+	@cargo clippy --package ginux-base-uname-runtime --target $(KERNEL_TARGET) -- -D warnings
+	@cargo clippy --package ginux-base-clear-runtime --target $(KERNEL_TARGET) -- -D warnings
+	@cargo clippy --package ginux-base-ps-runtime --target $(KERNEL_TARGET) -- -D warnings
+	@cargo clippy --package ginux-base-proc-runtime --target $(KERNEL_TARGET) -- -D warnings
+	@cargo clippy --package ginux-base-shell-runtime --target $(KERNEL_TARGET) -- -D warnings
 	@cargo clippy --package ginux-manifest-tool -- -D warnings
 
 fmt: manifest
