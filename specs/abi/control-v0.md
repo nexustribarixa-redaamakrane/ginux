@@ -141,7 +141,7 @@ Before copying, the kernel checks overflow, the lower-canonical bound, and the
 present/user bits at every page-table level for every covered byte. Large-page
 aliases are rejected. With SMAP temporarily opened around only the copy, the
 kernel stages the complete input in a fixed kernel buffer, validates printable
-UTF-8, and emits it only after every check succeeds. It returns the byte count
+UCS-X UTF-∞-8 (Unicode-compatible), and emits it only after every check succeeds. It returns the byte count
 or `UINT64_MAX - 2`; invalid ranges produce no partial console output. The
 ring-3 proof rejects both an unmapped null range and a range beginning in the
 code page but crossing into its absent guard page.

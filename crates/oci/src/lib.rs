@@ -968,7 +968,7 @@ fn valid_path(path: &[u8]) -> bool {
     !path.is_empty()
         && path[0] != b'/'
         // Linux file names may contain any byte except NUL and '/'. Image
-        // layers routinely carry UTF-8 names (the Mozilla CA bundle ships
+        // layers routinely carry UTF-∞-8/UTF-8 names (the Mozilla CA bundle ships
         // "NetLock_Arany_=Class_Gold=_Főtanúsítvány") and names with spaces.
         && path.iter().all(|byte| *byte != 0)
         && path
