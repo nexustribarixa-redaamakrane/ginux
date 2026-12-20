@@ -162,6 +162,20 @@ pub(crate) fn load_measured_tool(image: &[u8]) -> Option<(u64, u64)> {
     load_measured_tool_at(0, image)
 }
 
+/// Writes a boot record into a measured-tool image buffer and returns the
+/// user-visible virtual address to pass to the tool in `x19`.
+pub(crate) fn write_measured_tool_record<T>(index: usize, offset: usize, record: T) -> Option<u64> {
+    const TOOL_REGION: usize = 0x0020_0000;
+    if index >= 4 || offset.checked_add(core::mem::size_of::<T>())? > TOOL_REGION {
+        return None;
+    }
+    let base = unsafe { core::ptr::addr_of_mut!(TOOL_IMAGES[index].0) as u64 };
+    unsafe {
+        core::ptr::write_unaligned((base + offset as u64) as *mut T, record);
+    }
+    Some(0x0020_0000 + offset as u64)
+}
+
 /// Loads a measured-root native tool for execution at its `0x200000` link
 /// address in the user root `index`. Returns `(root, entry)`.
 pub(crate) fn load_measured_tool_at(index: usize, image: &[u8]) -> Option<(u64, u64)> {

@@ -82,6 +82,8 @@ check_log() {
   grep -q "a64-abi: sleep OK" "$log"
   grep -q "a64-abi: random OK" "$log"
   grep -q "ginux: aarch64 abi exit=0" "$log"
+  grep -q "ginux: graphical controller service ready" "$log"
+  grep -q "ginux: aarch64 native graphics service exit=0" "$log"
   grep -q "native-echo: native hello" "$log"
   grep -q "ginux: aarch64 native exit=0" "$log"
   grep -q "child spawned" "$log"
@@ -127,6 +129,7 @@ cp "$ROOT/tests/aarch64/userspace/native-spawn.elf" "$ELF_DIR/SPAWN.ELF"
 cp "$ROOT/tests/aarch64/userspace/native-ioctl.elf" "$ELF_DIR/IOCTL.ELF"
 cp "$ROOT/tests/aarch64/userspace/native-power.elf" "$ELF_DIR/POWER.ELF"
 cp "$ROOT/tests/aarch64/userspace/echo.elf" "$ELF_DIR/ECHO.ELF"
+cp "$ROOT/tests/aarch64/userspace/graphics.elf" "$ELF_DIR/GRAPHICS.ELF"
 printf 'HELLO FROM FAT\r\n' > "$ELF_DIR/HELLO.TXT"
 
 run_case() {
