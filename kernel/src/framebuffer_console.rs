@@ -448,13 +448,10 @@ fn draw_text(info: &ConsoleInfo, bytes: &[u8]) {
         match ucsx::decode(&scratch[..len]) {
             Ok((value, consumed)) => {
                 let _ = consumed;
-                let cp = if value <= 0x10FFFF {
-                    value as u32
-                } else {
-                    // UCS-X extended code value: render as replacement until
-                    // extended glyphs exist.
-                    REPLACEMENT_CP
-                };
+                // UCS-X native: carry the code value through. Glyph lookup will
+                // render a fallback for values without a font mapping (including
+                // extended UCS-X values beyond the Unicode range).
+                let cp = u32::try_from(value).unwrap_or(REPLACEMENT_CP);
                 if length < line.len() {
                     line[length] = cp;
                     length += 1;
