@@ -10,21 +10,25 @@
 - Branch: `main`; pushes only to the independent fork
   `https://github.com/nexustribarixa-redaamakrane/ginux.git` (`fork/main`),
   never to upstream `origin` (`gmkurtzer/ginux`).
-- Active gate: Gate 98 (restore x86_64 boot build) — passed, committed
-  `9e28e034` and pushed. Next gate: Gate 99 (AArch64 positional I/O,
-  `pread64`/`pwrite64`) pending.
+- Active gate: Gate 99 (AArch64 positional I/O) — passed, committed `cd71e871`
+  and pushed. Next gate: Gate 100 (native-service execution or broader Linux
+  ABI) pending.
 - Status: AArch64 port in delegated continuation, one QEMU-verified gate at a
-  time; x86_64 build and kernel check are green again.
+  time; x86_64 build and kernel check are green again; HDAE control plane
+  reconciled in `4441d750`.
 - Last evidence: x86 `cargo build -p ginux-boot --target x86_64-unknown-uefi`
   and `cargo check -p ginux-kernel --target x86_64-unknown-none` both pass with
   zero errors; `tests/qemu/aarch64-smoke.sh` passes on GICv2 and GICv3 with
-  the Gate 95–97 ABI markers (`lseek+readv`, `writev`, `sleep`).
+  the Gate 95–99 ABI markers (`lseek+readv`, `writev`, `sleep`, `pread64`,
+  `pwrite`).
 - Open decisions or limitations: uncommitted native-distro tranche (gates
   47–66, 21 modified files) awaits human review; `make check`'s clippy
   `-D warnings` gate is broken by long-standing errors across many committed
   files; SMP under EL2-hosted firmware is blocked by firmware ownership of
   the PSCI conduit.
-- Exact next action: implement Gate 99 (`pread64`/`pwrite64`) on AArch64,
+- Exact next action: implement Gate 100 — start the native-service execution
+  path on AArch64 (begin with the volume service probe using a real virtio
+  device record) or continue the Linux ABI with `fstat`/directory calls;
   verify with the full QEMU smoke, commit and push to `fork/main`.
 
 ## Governing outcome
