@@ -4,6 +4,7 @@ mod address_space;
 mod arch;
 mod capability;
 mod console_font;
+mod ucsx;
 mod control_abi;
 mod controller_devices;
 mod crypto;
@@ -377,22 +378,38 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
     arch::current::cpu::architecture::install();
 
     if boot_info.is_null() {
-        loop { core::hint::spin_loop(); }
+        loop {
+            core::hint::spin_loop();
+        }
     }
     let boot_info = &*boot_info;
     if boot_info.magic != BOOT_INFO_MAGIC || boot_info.version != BOOT_INFO_VERSION {
-        loop { core::hint::spin_loop(); }
+        loop {
+            core::hint::spin_loop();
+        }
     }
 
     match arch::current::paging::install_initial_identity_map(
         boot_info, None, None, None, None, None, None, None,
     ) {
         Ok(_) => {}
-        Err(_) => { loop { core::hint::spin_loop(); } }
+        Err(_) => loop {
+            core::hint::spin_loop();
+        },
     }
 
     serial_init();
     serial_write("ginux: aarch64 kernel entered\r\n");
+    // UCS-X (UTF-8-8) native text codec self-test.
+    if let Ok((cp, n)) = crate::ucsx::decode(b"A") {
+        if cp == 0x41 && n == 1 {
+            if let Ok((cp2, n2)) = crate::ucsx::decode(&[0xF4, 0x90, 0x80, 0x80]) {
+                if cp2 == 0x11_0000 && n2 == 4 {
+                    serial_write("ginux: ucs-x UTF-8-8 codec active\r\n");
+                }
+            }
+        }
+    }
     let el = arch::current::cpu::architecture::current_el();
     serial_write("ginux: aarch64 EL=");
     serial_write_u64(el);

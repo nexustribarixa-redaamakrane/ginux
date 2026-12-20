@@ -8,6 +8,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crate::arch::current::pci::{read_mmio_u32, write_mmio_u32};
 use crate::console_font;
+use crate::ucsx;
 use crate::unicode_tables;
 
 const BYTES_PER_PIXEL: u32 = 4;
@@ -34,8 +35,9 @@ struct ConsoleInfo {
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static PANIC_MODE: AtomicBool = AtomicBool::new(false);
 static FROZEN: AtomicBool = AtomicBool::new(false);
-static UTF8_CP: AtomicU32 = AtomicU32::new(0);
-static UTF8_REMAIN: AtomicU32 = AtomicU32::new(0);
+static UTF8_BUF: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
+static UTF8_LEN: AtomicU32 = AtomicU32::new(0);
+static UTF8_EXPECTED: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_COLOR: AtomicU32 = AtomicU32::new(TEXT_COLOR);
 static SPIN: AtomicU32 = AtomicU32::new(0);
 static BASE: AtomicU64 = AtomicU64::new(0);
@@ -223,8 +225,8 @@ fn newline(info: &ConsoleInfo) {
 }
 
 fn draw_codepoint(codepoint: u32, x: u32, y: u32, info: &ConsoleInfo) {
-    let bits = console_font::glyph(codepoint).unwrap_or_else(|| {
-        console_font::glyph(u32::from(b'?')).unwrap_or(&[0; console_font::GLYPH_HEIGHT])
+    let bits = console_font::glyph(u64::from(codepoint)).unwrap_or_else(|| {
+        console_font::glyph(u64::from(b'?')).unwrap_or(&[0; console_font::GLYPH_HEIGHT])
     });
     for (row, row_bits) in bits.iter().copied().enumerate() {
         for column in 0..console_font::GLYPH_WIDTH {
@@ -322,62 +324,157 @@ fn render_codepoints(info: &ConsoleInfo, codepoints: &[u32]) {
     }
 }
 
+fn ucsx_buf_clear() {
+    UTF8_LEN.store(0, Ordering::Relaxed);
+    UTF8_EXPECTED.store(0, Ordering::Relaxed);
+}
+
+fn ucsx_buf_push(byte: u8) {
+    let len = UTF8_LEN.load(Ordering::Relaxed) as usize;
+    if len < UTF8_BUF.len() {
+        UTF8_BUF[len].store(u32::from(byte), Ordering::Relaxed);
+        UTF8_LEN.store((len + 1) as u32, Ordering::Relaxed);
+    }
+}
+
+fn ucsx_buf_snapshot(buf: &mut [u8; 16]) -> usize {
+    let len = (UTF8_LEN.load(Ordering::Relaxed) as usize).min(buf.len());
+    for i in 0..len {
+        buf[i] = UTF8_BUF[i].load(Ordering::Relaxed) as u8;
+    }
+    len
+}
+
+fn expected_utf8_8_len(first: u8) -> usize {
+    if first < 0x80 {
+        1
+    } else if first & 0xE0 == 0xC0 {
+        2
+    } else if first & 0xF0 == 0xE0 {
+        3
+    } else if first & 0xF8 == 0xF0 {
+        4
+    } else if first & 0xFC == 0xF8 {
+        5
+    } else if first & 0xFE == 0xFC {
+        6
+    } else if first == 0xFE {
+        7
+    } else if first == 0xFF {
+        13 // upper bound for fixed form; length-storage handled by decoder
+    } else {
+        0
+    }
+}
+
 fn draw_text(info: &ConsoleInfo, bytes: &[u8]) {
-    const REPLACEMENT: u32 = 0xfffd;
+    const REPLACEMENT_CP: u32 = 0xfffd;
     let mut line = [0_u32; 160];
     let mut length = 0;
+    let mut scratch = [0u8; 16];
     for byte in bytes.iter().copied() {
         if byte == b'\n' || byte == b'\r' {
+            ucsx_buf_clear();
             if length < line.len() {
-                line[length] = if byte == b'\n' {
-                    LINE_BREAK
-                } else {
-                    LINE_RETURN
-                };
+                line[length] = if byte == b'\n' { LINE_BREAK } else { LINE_RETURN };
                 length += 1;
             }
             continue;
         }
-        let remaining = UTF8_REMAIN.load(Ordering::Relaxed);
-        if remaining == 0 {
+
+        let pending = UTF8_LEN.load(Ordering::Relaxed) as usize;
+        if pending == 0 {
             if byte < 0x80 {
                 if length < line.len() {
                     line[length] = u32::from(byte);
                     length += 1;
                 }
-            } else if byte == 0xc0 || byte == 0xc1 || byte >= 0xf8 {
+                continue;
+            }
+            // Start of a UTF-8-8 sequence.
+            let expected = expected_utf8_8_len(byte);
+            if expected == 0 || (byte & 0xC0) == 0x80 {
                 if length < line.len() {
-                    line[length] = REPLACEMENT;
+                    line[length] = REPLACEMENT_CP;
                     length += 1;
                 }
-            } else if byte & 0xe0 == 0xc0 {
-                UTF8_CP.store(u32::from(byte & 0x1f), Ordering::Relaxed);
-                UTF8_REMAIN.store(1, Ordering::Relaxed);
-            } else if byte & 0xf0 == 0xe0 {
-                UTF8_CP.store(u32::from(byte & 0x0f), Ordering::Relaxed);
-                UTF8_REMAIN.store(2, Ordering::Relaxed);
-            } else if byte & 0xf8 == 0xf0 {
-                UTF8_CP.store(u32::from(byte & 0x07), Ordering::Relaxed);
-                UTF8_REMAIN.store(3, Ordering::Relaxed);
+                continue;
             }
-        } else if byte & 0xc0 != 0x80 {
-            UTF8_CP.store(0, Ordering::Relaxed);
-            UTF8_REMAIN.store(0, Ordering::Relaxed);
+            ucsx_buf_clear();
+            ucsx_buf_push(byte);
+            UTF8_EXPECTED.store(expected as u32, Ordering::Relaxed);
+            if expected == 1 {
+                ucsx_buf_clear();
+            }
+            continue;
+        }
+
+        // Continuation / payload byte.
+        let first = UTF8_BUF[0].load(Ordering::Relaxed) as u8;
+        let is_length_storage = first == 0xFF
+            && (UTF8_BUF.get(1).map(|b| b.load(Ordering::Relaxed) as u8) == Some(0xB4)
+                || (byte & 0xF0) == 0xA0
+                || (pending >= 1 && (UTF8_BUF[1].load(Ordering::Relaxed) as u8 & 0xF0) == 0xA0));
+        // For fixed forms, a non-trail in a trailing position is invalid.
+        if !is_length_storage && (byte & 0xC0) != 0x80 {
+            ucsx_buf_clear();
             if length < line.len() {
-                line[length] = REPLACEMENT;
+                line[length] = REPLACEMENT_CP;
                 length += 1;
             }
-        } else {
-            let codepoint = (UTF8_CP.load(Ordering::Relaxed) << 6) | u32::from(byte & 0x3f);
-            let left = remaining - 1;
-            UTF8_CP.store(codepoint, Ordering::Relaxed);
-            UTF8_REMAIN.store(left, Ordering::Relaxed);
-            if left == 0 {
-                let valid = codepoint <= 0x10ffff
-                    && !(0xd800..=0xdfff).contains(&codepoint)
-                    && codepoint >= 0x80;
+            // reprocess this byte as a new start
+            if byte < 0x80 {
                 if length < line.len() {
-                    line[length] = if valid { codepoint } else { REPLACEMENT };
+                    line[length] = u32::from(byte);
+                    length += 1;
+                }
+            } else {
+                let expected = expected_utf8_8_len(byte);
+                if expected > 1 {
+                    ucsx_buf_push(byte);
+                    UTF8_EXPECTED.store(expected as u32, Ordering::Relaxed);
+                } else {
+                    if length < line.len() {
+                        line[length] = REPLACEMENT_CP;
+                        length += 1;
+                    }
+                }
+            }
+            continue;
+        }
+
+        ucsx_buf_push(byte);
+        let len = ucsx_buf_snapshot(&mut scratch);
+        match ucsx::decode(&scratch[..len]) {
+            Ok((value, consumed)) => {
+                let _ = consumed;
+                let cp = if value <= 0x10FFFF {
+                    value as u32
+                } else {
+                    // UCS-X extended code value: render as replacement until
+                    // extended glyphs exist.
+                    REPLACEMENT_CP
+                };
+                if length < line.len() {
+                    line[length] = cp;
+                    length += 1;
+                }
+                ucsx_buf_clear();
+            }
+            Err(ucsx::DecodeError::Incomplete) => {
+                // keep buffering; guard against runaway
+                if len >= scratch.len() {
+                    ucsx_buf_clear();
+                    if length < line.len() {
+                        line[length] = REPLACEMENT_CP;
+                        length += 1;
+                    }
+                }
+            }
+            Err(_) => {
+                ucsx_buf_clear();
+                if length < line.len() {
+                    line[length] = REPLACEMENT_CP;
                     length += 1;
                 }
             }
@@ -385,6 +482,8 @@ fn draw_text(info: &ConsoleInfo, bytes: &[u8]) {
     }
     render_codepoints(info, &line[..length]);
 }
+
+fn line_len_index(v: usize) -> usize { v }
 
 fn put_decimal(info: &ConsoleInfo, mut value: u64) {
     let mut digits = [0_u8; 20];
