@@ -278,6 +278,7 @@ unsafe extern "C" fn spawn_loop_entry() -> ! {
 #[cfg(target_arch = "aarch64")]
 static mut INIT_LOOP_STACK: [u8; 16 * 1024] = [0; 16 * 1024];
 
+#[cfg(target_arch = "aarch64")]
 fn run_spawn_child(path: &[u8], text: &[u8]) -> bool {
     run_spawn_child_depth(path, text, 1)
 }
@@ -285,6 +286,7 @@ fn run_spawn_child(path: &[u8], text: &[u8]) -> bool {
 /// Runs a measured-root tool at EL0 and recursively services any spawn it
 /// requests, resuming it from its saved frame afterwards (nesting depth is
 /// bounded by the number of user roots).
+#[cfg(target_arch = "aarch64")]
 fn run_spawn_child_depth(path: &[u8], text: &[u8], depth: usize) -> bool {
     let Some(node) = crate::initramfs::published_regular_file_node(path) else {
         return false;
