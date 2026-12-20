@@ -1,56 +1,65 @@
-# Native Controller Desktop Plan
+# Native Distro Plan
+
+## Authoritative state
+
+- `hdae/gates-todo/` is the execution ledger; filenames are execution
+  positions. `hdae/STATUS.md` is the resumable checkpoint. Product intent is
+  in `hdae/PROJECT.md`; the architecture is in `ARCHITECTURE.md` and ADR 0005.
+- Do not treat controller-desktop-era `PROJECT.md`/`PLAN.md` language as
+  current; that work is closed history (Gates 19–31).
 
 ## Delivery strategy
 
-- Working branch: `codex/controller-desktop`
-- Intended base: `main`
-- Pull request: one integrated pull request for Gates 19–31
-- Origin: design discussion prompted by GitHub issue #12; no contributor code is
-  merged by this plan
-- Commit policy: signed, coherent commits at gate boundaries where practical
-- Push policy: no push without current user authorization
+- Branch: `main`. Push only to the independent fork
+  `https://github.com/nexustribarixa-redaamakrane/ginux.git` (`fork/main`);
+  never to upstream `origin`.
+- Coherent commits at gate boundaries; no force-push or history rewriting.
+- No push without current user authorization; the standing authorization in
+  this tranche covers `fork/main` only.
 
-The single-PR exception is deliberate: the native display protocol, compositor,
-window system, controller application, domain bridge, and Linux presentation
-path form one vertical feature and cannot be reviewed honestly as independent
-product deliveries.
+## Gate map (current)
 
-## Gate sequence
-
-| Gate | Purpose | Depends on | Review |
-|---:|---|---|---|
-| 19 | Fix controller desktop architecture and trust model | Existing kernel/controller baseline | Accepted |
-| 20 | Establish a graphical ring-3 controller runtime | 19 | Delegated |
-| 21 | Add framebuffer and input device support | 20 | Delegated |
-| 22 | Implement the native display protocol | 20, 21 | Delegated |
-| 23 | Implement seats, focus, and resource leases | 22 | Delegated |
-| 24 | Build the native windowing system and toolkit | 23 | Delegated |
-| 25 | Build the graphical controller application | 24 | Delegated |
-| 26 | Bridge virtual display and input into domains | 23 | Delegated |
-| 27 | Run a minimal Wayland environment in a Linux domain | 26 | Delegated |
-| 28 | Deliver windowed and full-screen domain presentation | 24, 25, 27 | Delegated |
-| 29 | Harden lifecycle and failure recovery | 28 | Delegated |
-| 30 | Qualify performance, isolation, UX, and documentation | 29 | Delegated batch end |
-| 31 | Refine and qualify native visual design and interaction | 30 | Accepted |
+| Range | Purpose | Status |
+|---|---|---|
+| 1–18 | Kernel/compat/QEMU foundation (incl. inserted sub-gates) | Historical, locked |
+| 19–31 | Native controller desktop | Closed (delegated + human visual acceptance) |
+| 46 | Kernel TCP monotonic clock (issue #71) | Historical checkpoint, separate |
+| 47–66 | Native distro: host init PID 1, base tools, spawn ABI, runlevels, shell | Implemented + QEMU-verified; source edits uncommitted, awaiting review |
+| 67–94 | AArch64 port: boot/MMU/GIC/ITS/PCIe/virtio/network/ABI/init/spawn/scheduler/EL2/TCP | Committed + pushed |
+| 95 | AArch64 `lseek`/`readv`/`writev` ABI | Committed `55417250` |
+| 96 | x86 cfg guards for AArch64 spawn helpers | Committed `344fdca2`, `46288946` |
+| 97 | AArch64 `nanosleep`/`clock_nanosleep` ABI | Committed `3cdc98bf` |
+| 98 | x86_64 UEFI boot build (scalar crypto backends) | Committed `9e28e034` |
+| 99+ | AArch64 remaining tail, then loongarch64 | Planned |
 
 ## Execution policy
 
-The human accepted Gate 19 and then delegated continuous execution and closure
-of Gates 20–30 on 2026-10-31. Gate 31 was added as a human visual checkpoint and
-accepted on 2026-11-01 after all objective evidence passed. A gate closes only
-after every criterion has fresh evidence. Stop for a clarification that
-materially affects behavior, a failed dependency with no safe in-scope path,
-changed architecture, scope expansion, or a new consequential security
-decision.
+- Human direction is delegated continuation: create, implement, verify,
+  commit and push one QEMU-verified gate at a time without checkpoint stops.
+- A gate passes only with fresh evidence for every criterion; technical
+  passage alone leaves it in `gates-todo/`.
+- Stop for a genuine clarification, a failed dependency, a material scope or
+  architecture change, or any action outside `fork/main`.
+
+## Remaining AArch64 tail (one gate at a time)
+
+1. Finish positional I/O (`pread64`/`pwrite64`), file metadata and broader
+   Linux ABI (signals, futex, sockets, fuller process model).
+2. Execute the native services (volume/network/protocol/graphics) with real
+   device records.
+3. Run the real controller/init as PID 1 in the normal boot flow (remaining
+   x86 address-space/domain lifecycle machinery).
+4. Add dynamic priorities (`nice`/`setpriority`) and integrate EL0 threads
+   into the shared run queue.
+5. Discover the PSCI conduit from DT/ACPI for SMP under EL2-hosted firmware.
+6. After the human calls AArch64 ~99%, begin the loongarch64 port.
 
 ## Coverage
 
-- Function and failure paths: Gates 20–29.
-- Deterministic tests and regressions: every gate, consolidated by Gate 30.
-- Operator and developer workflows: Gates 24, 25, 28, and 30.
-- Documentation and examples: Gates 19 and 30.
-- Compatibility: Gate 27; broader desktop environments are explicitly deferred.
-- Persistence and migration: no persistent desktop state in this iteration.
-- Recovery and maintenance: Gate 29.
-- Performance and security boundaries: Gates 19, 23, 29, and 30.
-- Privacy: not applicable beyond preventing cross-domain display/input leakage.
+- Function/failure paths: gates 67–98 and the remaining tail above.
+- Deterministic tests and regressions: `tests/qemu/aarch64-smoke.sh`
+  (GICv2/GICv3), x86 build + kernel check, per-gate QEMU markers.
+- Documentation: `docs/AARCH64-PORT.md`, ADR 0005, this control plane.
+- Compatibility: Linux ABI profile; x86_64 baseline preserved.
+- Operational/security: measured root, capability gates, W^X, guard pages;
+  no cross-domain display/input leakage (historical Gate 23/29).
