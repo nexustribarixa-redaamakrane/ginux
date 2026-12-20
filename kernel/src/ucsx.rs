@@ -1,7 +1,7 @@
 //! UCS-X (Extended Unicode) native text encoding for Ginux.
 //!
-//! This module implements the UTF-8-8 (UTF-∞-8) byte encoding as the kernel's
-//! native text codec. UTF-8-8 is byte-compatible with UTF-8 for all Unicode
+//! This module implements the UTF-∞-8 byte encoding as the kernel's
+//! native text codec. UTF-∞-8 is byte-compatible with UTF-8 for all Unicode
 //! scalar values (U+0000..U+10FFFF, excluding surrogates) and extends the same
 //! grammar to the UCS-8 space.
 //!
@@ -25,7 +25,7 @@ pub enum DecodeError {
     LimitExceeded,
 }
 
-/// Returns the number of UTF-8-8 bytes needed for `value`, or 0 if the value
+/// Returns the number of UTF-∞-8 bytes needed for `value`, or 0 if the value
 /// cannot be encoded in the supported u64 range.
 pub fn encoded_len(value: UcsxChar) -> usize {
     let bits = if value == 0 {
@@ -64,7 +64,7 @@ pub fn encoded_len(value: UcsxChar) -> usize {
     0
 }
 
-/// Encodes `value` as UTF-8-8 into `out`, returning the number of bytes
+/// Encodes `value` as UTF-∞-8 into `out`, returning the number of bytes
 /// written. Returns 0 if `out` is too small or the value is unsupported.
 pub fn encode(value: UcsxChar, out: &mut [u8]) -> usize {
     let need = encoded_len(value);
@@ -135,9 +135,9 @@ fn is_unicode_surrogate(value: UcsxChar) -> bool {
     (0xD800..=0xDFFF).contains(&value)
 }
 
-/// Decodes one UTF-8-8 code value from `bytes`.
+/// Decodes one UTF-∞-8 code value from `bytes`.
 ///
-/// Returns `(value, consumed_bytes)` on success. Accepts UTF-8-8 1-6 byte,
+/// Returns `(value, consumed_bytes)` on success. Accepts UTF-∞-8 1-6 byte,
 /// 7-byte (FE), 13-byte (FF fixed) and length-storage forms (when the value
 /// fits in u64). Non-canonical encodings are rejected.
 pub fn decode(bytes: &[u8]) -> Result<(UcsxChar, usize), DecodeError> {
@@ -324,7 +324,7 @@ fn decode_length_storage(bytes: &[u8]) -> Result<(UcsxChar, usize), DecodeError>
     Ok((value, i))
 }
 
-/// Returns true when `bytes` is a well-formed UTF-8-8 (UCS-X native) stream.
+/// Returns true when `bytes` is a well-formed UTF-∞-8 (UCS-X native) stream.
 pub fn is_valid(bytes: &[u8]) -> bool {
     let mut i = 0usize;
     while i < bytes.len() {

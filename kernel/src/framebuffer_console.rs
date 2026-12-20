@@ -391,7 +391,7 @@ fn draw_text(info: &ConsoleInfo, bytes: &[u8]) {
                 }
                 continue;
             }
-            // Start of a UTF-8-8 sequence.
+            // Start of a UTF-∞-8 sequence.
             let expected = expected_utf8_8_len(byte);
             if expected == 0 || (byte & 0xC0) == 0x80 {
                 if length < line.len() {

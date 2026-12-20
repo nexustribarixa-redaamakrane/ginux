@@ -39,7 +39,7 @@ check_log() {
   local log="$1"
   local gicver="$2"
   grep -q "ginux: aarch64 kernel entered" "$log"
-  grep -q "ginux: ucs-x UTF-8-8 codec active" "$log"
+  grep -q "ginux: ucs-x UTF-∞-8 codec active" "$log"
   grep -q "ginux: aarch64 MMU/paging initialized" "$log"
   grep -q "ginux: aarch64 GIC initialized version=$gicver" "$log"
   if [ "$gicver" = "3" ]; then
