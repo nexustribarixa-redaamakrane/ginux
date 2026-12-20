@@ -5,7 +5,7 @@
 //! result in `x0`. The Linux compatibility gate keeps `svc #0`.
 
 use super::architecture::ExceptionFrame;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 pub(crate) const NATIVE_SVC_IMMEDIATE: u64 = 0x80;
 
@@ -35,6 +35,34 @@ pub(crate) fn display_address() -> u64 {
 
 pub(crate) fn display_length() -> u64 {
     core::mem::size_of::<DisplayBuffer>() as u64
+}
+
+const INPUT_QUEUE: usize = 8;
+static mut INPUT_EVENTS: [ginux_native_abi::NativeInputEventV0; INPUT_QUEUE] =
+    [ginux_native_abi::NativeInputEventV0::EMPTY; INPUT_QUEUE];
+static INPUT_READ: AtomicUsize = AtomicUsize::new(0);
+static INPUT_WRITE: AtomicUsize = AtomicUsize::new(0);
+static INPUT_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+/// Seeds a deterministic input event for the native input ABI (used by the
+/// graphics-service validation probe).
+pub(crate) fn push_input_event(event: ginux_native_abi::NativeInputEventV0) {
+    let count = INPUT_COUNT.load(Ordering::Acquire);
+    if count >= INPUT_QUEUE {
+        return;
+    }
+    let write = INPUT_WRITE.load(Ordering::Relaxed);
+    unsafe {
+        INPUT_EVENTS[write] = event;
+    }
+    INPUT_WRITE.store((write + 1) % INPUT_QUEUE, Ordering::Release);
+    INPUT_COUNT.store(count + 1, Ordering::Release);
+}
+
+pub(crate) fn reset_input_events() {
+    INPUT_READ.store(0, Ordering::Release);
+    INPUT_WRITE.store(0, Ordering::Release);
+    INPUT_COUNT.store(0, Ordering::Release);
 }
 const NATIVE_DOMAIN_SPAWN_TOOL: u64 = 17;
 const NATIVE_DOMAIN_SPAWN_TOOL_QUERY: u64 = 18;
@@ -79,6 +107,8 @@ pub(crate) fn take_nested_frame(slot: usize) -> Option<(ExceptionFrame, u64)> {
 
 static CONSOLE_CAPABILITY: AtomicU64 = AtomicU64::new(0);
 static HOST_MANAGE_CAPABILITY: AtomicU64 = AtomicU64::new(0);
+static DISPLAY_CAPABILITY: AtomicU64 = AtomicU64::new(0);
+static INPUT_CAPABILITY: AtomicU64 = AtomicU64::new(0);
 static ROOT_CAPABILITY: AtomicU64 = AtomicU64::new(0);
 static EXIT_STATUS: AtomicU64 = AtomicU64::new(u64::MAX);
 static SYSCALL_TRACE: core::sync::atomic::AtomicBool =
@@ -112,8 +142,11 @@ pub(crate) fn trace_syscall(number: u64, first: u64, second: u64, fifth: u64) {
 pub(crate) fn reset() {
     CONSOLE_CAPABILITY.store(0, Ordering::Release);
     HOST_MANAGE_CAPABILITY.store(0, Ordering::Release);
+    DISPLAY_CAPABILITY.store(0, Ordering::Release);
+    INPUT_CAPABILITY.store(0, Ordering::Release);
     ROOT_CAPABILITY.store(0, Ordering::Release);
     EXIT_STATUS.store(u64::MAX, Ordering::Release);
+    reset_input_events();
 }
 
 pub(crate) fn set_root_capability(handle: u64) {
@@ -207,6 +240,14 @@ pub(crate) fn set_console_capability(handle: u64) {
 
 pub(crate) fn set_host_manage_capability(handle: u64) {
     HOST_MANAGE_CAPABILITY.store(handle, Ordering::Release);
+}
+
+pub(crate) fn set_display_capability(handle: u64) {
+    DISPLAY_CAPABILITY.store(handle, Ordering::Release);
+}
+
+pub(crate) fn set_input_capability(handle: u64) {
+    INPUT_CAPABILITY.store(handle, Ordering::Release);
 }
 
 pub(crate) fn take_exit_status() -> Option<u64> {
@@ -374,8 +415,8 @@ pub(crate) fn dispatch_ioctl(
         NATIVE_HOST_INSPECT_OPERATION => Some(host_inspect(capability, first)),
         NATIVE_ROOT_OPERATION => Some(root_call(capability, first, second)),
         NATIVE_DOMAIN_CONTROL_OPERATION => Some(domain_control(capability, first)),
-        NATIVE_DISPLAY_OPERATION => Some(display(capability, first)),
-        NATIVE_INPUT_OPERATION => Some(input(capability, first)),
+        NATIVE_DISPLAY_OPERATION => Some(display(capability, first, second)),
+        NATIVE_INPUT_OPERATION => Some(input(capability, first, second)),
         _ => Some(NATIVE_CALL_FAILED),
     }
 }
@@ -488,9 +529,9 @@ fn console_read_line(capability: u64, address: u64, capacity: u64) -> u64 {
     length as u64
 }
 
-fn display(capability: u64, request_address: u64) -> u64 {
+fn display(capability: u64, request_address: u64, pixels_address: u64) -> u64 {
     if capability == 0
-        || capability != HOST_MANAGE_CAPABILITY.load(Ordering::Acquire)
+        || capability != DISPLAY_CAPABILITY.load(Ordering::Acquire)
         || request_address == 0
     {
         return NATIVE_CALL_FAILED;
@@ -521,12 +562,12 @@ fn display(capability: u64, request_address: u64) -> u64 {
         ginux_native_abi::NATIVE_DISPLAY_MAP => display_address(),
         ginux_native_abi::NATIVE_DISPLAY_RESET => {
             pixels.fill(0);
-            1
+            u64::from(ginux_native_abi::NativeDisplayRequestV0::SIZE)
         }
         ginux_native_abi::NATIVE_DISPLAY_WRITE_PIXEL => {
             if value.x < DISPLAY_WIDTH && value.y < DISPLAY_HEIGHT {
                 pixels[(value.y * DISPLAY_WIDTH + value.x) as usize] = value.color;
-                1
+                u64::from(ginux_native_abi::NativeDisplayRequestV0::SIZE)
             } else {
                 NATIVE_CALL_FAILED
             }
@@ -537,27 +578,72 @@ fn display(capability: u64, request_address: u64) -> u64 {
                     pixels[(row * DISPLAY_WIDTH + column) as usize] = value.color;
                 }
             }
-            1
+            u64::from(ginux_native_abi::NativeDisplayRequestV0::SIZE)
+        }
+        ginux_native_abi::NATIVE_DISPLAY_BLIT => {
+            if pixels_address == 0 || value.width == 0 || value.height == 0 {
+                return NATIVE_CALL_FAILED;
+            }
+            let scale = value.reserved.max(1);
+            let src_stride = value.stride.max(value.width) as usize;
+            for row in 0..value.height {
+                let src_row = pixels_address as usize + row as usize * src_stride * 4;
+                for column in 0..value.width {
+                    let color = unsafe {
+                        core::ptr::read_unaligned((src_row + column as usize * 4) as *const u32)
+                    };
+                    for dy in 0..scale {
+                        let y = value.y + row * scale + dy;
+                        if y >= DISPLAY_HEIGHT {
+                            continue;
+                        }
+                        for dx in 0..scale {
+                            let x = value.x + column * scale + dx;
+                            if x >= DISPLAY_WIDTH {
+                                continue;
+                            }
+                            pixels[(y * DISPLAY_WIDTH + x) as usize] = color;
+                        }
+                    }
+                }
+            }
+            u64::from(ginux_native_abi::NativeDisplayRequestV0::SIZE)
         }
         _ => NATIVE_CALL_FAILED,
     }
 }
 
-fn input(capability: u64, event_address: u64) -> u64 {
-    if capability == 0
-        || capability != HOST_MANAGE_CAPABILITY.load(Ordering::Acquire)
-        || event_address == 0
-    {
+fn input(capability: u64, event_address: u64, command: u64) -> u64 {
+    if capability == 0 || capability != INPUT_CAPABILITY.load(Ordering::Acquire) {
         return NATIVE_CALL_FAILED;
     }
-    let event = ginux_native_abi::NativeInputEventV0::EMPTY;
-    unsafe {
-        core::ptr::write_unaligned(
-            event_address as *mut ginux_native_abi::NativeInputEventV0,
-            event,
-        );
+    match command as u16 {
+        ginux_native_abi::NATIVE_INPUT_READ => {
+            if event_address == 0 {
+                return NATIVE_CALL_FAILED;
+            }
+            let count = INPUT_COUNT.load(Ordering::Acquire);
+            if count == 0 {
+                return 0;
+            }
+            let read = INPUT_READ.load(Ordering::Relaxed);
+            let event = unsafe { INPUT_EVENTS[read] };
+            INPUT_READ.store((read + 1) % INPUT_QUEUE, Ordering::Release);
+            INPUT_COUNT.store(count - 1, Ordering::Release);
+            unsafe {
+                core::ptr::write_unaligned(
+                    event_address as *mut ginux_native_abi::NativeInputEventV0,
+                    event,
+                );
+            }
+            u64::from(ginux_native_abi::NativeInputEventV0::SIZE)
+        }
+        ginux_native_abi::NATIVE_INPUT_RESET => {
+            reset_input_events();
+            0
+        }
+        _ => NATIVE_CALL_FAILED,
     }
-    0 // no pending input event
 }
 
 fn domain_control(capability: u64, operation: u64) -> u64 {
@@ -591,8 +677,8 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
         NATIVE_HOST_INSPECT_OPERATION => host_inspect(capability, first),
         NATIVE_ROOT_OPERATION => root_call(capability, first, second),
         NATIVE_DOMAIN_CONTROL_OPERATION => domain_control(capability, first),
-        NATIVE_DISPLAY_OPERATION => display(capability, first),
-        NATIVE_INPUT_OPERATION => input(capability, first),
+        NATIVE_DISPLAY_OPERATION => display(capability, first, second),
+        NATIVE_INPUT_OPERATION => input(capability, first, second),
         NATIVE_SERVICE_EXIT_OPERATION => {
             EXIT_STATUS.store(first, Ordering::Release);
             if super::linux_syscall::return_to_kernel(frame, first) {

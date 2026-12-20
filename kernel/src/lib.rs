@@ -1177,28 +1177,29 @@ unsafe extern "C" fn kernel_main(boot_info: *const BootInfo) -> ! {
                             ginux_native_abi::NATIVE_GRAPHICS_COMMAND_COMPLETE,
                             1,
                         );
-                        if let Some(record_address) = arch::current::cpu::user_elf::
-                            write_measured_tool_record(3, 0x3_0000, record)
-                        {
-                            arch::current::cpu::native::reset();
-                            arch::current::cpu::native::set_console_capability(1);
-                            if arch::current::paging::activate_user_root(root) {
-                                let status = arch::current::cpu::architecture::enter_el0_native(
-                                    entry,
-                                    0x23_f000,
-                                    record_address,
+                        let record_address: u64 = 0x0023_0000;
+                        arch::current::cpu::native::reset();
+                        arch::current::cpu::native::set_console_capability(1);
+                        if arch::current::paging::activate_user_root(root) {
+                            unsafe {
+                                core::ptr::write_unaligned(
+                                    record_address as *mut ginux_native_abi::NativeGraphicsBootV0,
+                                    record,
                                 );
-                                arch::current::paging::activate_user_root(
-                                    arch::current::paging::kernel_root_address(),
-                                );
-                                serial_write("ginux: aarch64 native graphics service exit=");
-                                serial_write_u64(status);
-                                serial_write("\r\n");
-                            } else {
-                                serial_write("ginux: aarch64 graphics root FAIL\r\n");
                             }
+                            let status = arch::current::cpu::architecture::enter_el0_native(
+                                entry,
+                                0x23_f000,
+                                record_address,
+                            );
+                            arch::current::paging::activate_user_root(
+                                arch::current::paging::kernel_root_address(),
+                            );
+                            serial_write("ginux: aarch64 native graphics service exit=");
+                            serial_write_u64(status);
+                            serial_write("\r\n");
                         } else {
-                            serial_write("ginux: aarch64 graphics record FAIL\r\n");
+                            serial_write("ginux: aarch64 graphics root FAIL\r\n");
                         }
                     }
                     None => serial_write("ginux: aarch64 graphics load FAIL\r\n"),

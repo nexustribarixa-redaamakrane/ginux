@@ -10,28 +10,27 @@
 - Branch: `main`; pushes only to the independent fork
   `https://github.com/nexustribarixa-redaamakrane/ginux.git` (`fork/main`),
   never to upstream `origin` (`gmkurtzer/ginux`).
-- Active gate: Gate 100 (native graphics service at EL0) — passed, committed
-  `80554199` and pushed. Next gate: Gate 101 (a device-driving service, or
-  the graphics `VALIDATE_DEVICES` path) pending.
+- Active gate: Gate 101 (display/input native ABI ops) — passed, committed
+  and pushed. Next gate: Gate 102 (a device-driving service path, e.g. volume
+  block-wait/device wiring or a stable VALIDATE_DEVICES probe) pending.
 - Status: AArch64 port in delegated continuation, one QEMU-verified gate at a
-  time; x86_64 build and kernel check are green again; HDAE control plane
-  reconciled in `4441d750`.
-- Last evidence: x86 `cargo build -p ginux-boot --target x86_64-unknown-uefi`
-  and `cargo check -p ginux-kernel --target x86_64-unknown-none` both pass with
-  zero errors; `tests/qemu/aarch64-smoke.sh` passes on GICv2 and GICv3 with
-  the Gate 95–99 ABI markers (`lseek+readv`, `writev`, `sleep`, `pread64`,
-  `pwrite`) and the Gate 100 marker
-  (`ginux: aarch64 native graphics service exit=0`).
+  time; x86_64 build and kernel check are green; HDAE control plane reconciled.
+- Last evidence: `tests/qemu/aarch64-smoke.sh` passes on GICv2 and GICv3
+  (graphics service COMPLETE still exits 0). EL0 SVC trace captured the
+  graphics service `validate_devices()` sequence on AArch64 (display
+  query/write/reset + input read/read/read/reset with correct caps/results).
+  x86 `cargo build -p ginux-boot --target x86_64-unknown-uefi` and
+  `cargo check -p ginux-kernel --target x86_64-unknown-none` pass.
 - Open decisions or limitations: uncommitted native-distro tranche (gates
   47–66, 21 modified files) awaits human review; `make check`'s clippy
   `-D warnings` gate is broken by long-standing errors across many committed
   files; SMP under EL2-hosted firmware is blocked by firmware ownership of
-  the PSCI conduit.
-- Exact next action: implement Gate 101 — run the graphics service in
-  `VALIDATE_DEVICES` mode on AArch64 (real display/input native-gate ops,
-  seeded input events, V1 boot record) with QEMU markers, or the next smallest
-  device-driving service step; verify with the full QEMU smoke, commit and push
-  to `fork/main`.
+  the PSCI conduit. The prebuilt graphics service crashes after
+  `validate_devices()` in VALIDATE_DEVICES contract-probe code (follow-up).
+- Exact next action: implement Gate 102 — pick the next smallest
+  device-driving service step on AArch64 (e.g. native block-wait op 19 for the
+  volume service, or a stable graphics VALIDATE_DEVICES harness) with real
+  QEMU proof; verify with the full smoke, commit and push to `fork/main`.
 
 ## Governing outcome
 
