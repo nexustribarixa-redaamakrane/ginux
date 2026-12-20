@@ -816,6 +816,7 @@ pub(crate) fn published_next_child(
 /// Like `published_next_child` but accepts an implicit directory: a path that
 /// is only a prefix of child names (the CPIO archive stores `etc/hostname`
 /// without an explicit `etc` node).
+#[cfg(target_arch = "aarch64")]
 pub(crate) fn published_next_child_prefixed(
     directory: &[u8],
     cursor: usize,
