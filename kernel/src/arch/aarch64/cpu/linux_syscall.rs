@@ -17,7 +17,10 @@ static RANDOM_STATE: AtomicU64 = AtomicU64::new(0);
 
 const SYS_OPENAT: u64 = 56;
 const SYS_CLOSE: u64 = 57;
+const SYS_LSEEK: u64 = 62;
 const SYS_READ: u64 = 63;
+const SYS_READV: u64 = 65;
+const SYS_WRITEV: u64 = 66;
 const SYS_IOCTL: u64 = 29;
 const SYS_WRITE: u64 = 64;
 const SYS_EXIT: u64 = 93;
@@ -67,6 +70,11 @@ const FD_CONSOLE: u8 = 1;
 const FD_FILE: u8 = 2;
 const FD_PIPE_READ: u8 = 3;
 const FD_PIPE_WRITE: u8 = 4;
+
+const SEEK_SET: u64 = 0;
+const SEEK_CUR: u64 = 1;
+const SEEK_END: u64 = 2;
+const IOV_MAX: u64 = 16;
 
 const O_WRONLY: u32 = 1;
 const O_NONBLOCK: u32 = 0x800;
@@ -298,6 +306,123 @@ fn syscall_read(fd: u64, buffer: u64, count: u64) -> u64 {
             _ => EBADF,
         }
     }
+}
+
+fn syscall_write(fd: u64, buffer: u64, count: u64) -> u64 {
+    if fd == 1 || fd == 2 {
+        let ptr = buffer as *const u8;
+        let len = count as usize;
+        if !ptr.is_null() && len > 0 && len <= 4096 {
+            let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
+            crate::serial_write_bytes(slice);
+            len as u64
+        } else {
+            EBADF
+        }
+    } else {
+        match unsafe { (*core::ptr::addr_of!(FD_TABLE)).get(fd as usize).copied() } {
+            Some(entry) if entry.kind == FD_PIPE_WRITE => {
+                syscall_pipe_write(entry.slot, buffer, count)
+            }
+            _ => EBADF,
+        }
+    }
+}
+
+/// `lseek(2)`: reposition the offset of a file descriptor opened on the FAT
+/// measured root. Pipes keep their offset semantics independent.
+fn syscall_lseek(fd: u64, offset: u64, whence: u64) -> u64 {
+    unsafe {
+        let table = &mut *core::ptr::addr_of_mut!(FD_TABLE);
+        let Some(entry) = table.get_mut(fd as usize) else {
+            return EBADF;
+        };
+        if entry.kind != FD_FILE {
+            return EBADF;
+        }
+        let base = match whence {
+            SEEK_SET => 0i64,
+            SEEK_CUR => entry.offset as i64,
+            SEEK_END => (*core::ptr::addr_of!(FILE_LENGTH))[entry.slot] as i64,
+            _ => return EINVAL,
+        };
+        let Some(target) = base.checked_add(offset as i64) else {
+            return EINVAL;
+        };
+        if target < 0 {
+            return EINVAL;
+        }
+        entry.offset = target as usize;
+        entry.offset as u64
+    }
+}
+
+/// Reads the `(base, len)` pair of one user-space `struct iovec` (two u64s).
+fn read_iovec(iov: u64, index: u64) -> Option<(u64, u64)> {
+    if iov < 4096 {
+        return None;
+    }
+    let address = iov as usize + index as usize * 16;
+    unsafe {
+        Some((
+            core::ptr::read_volatile(address as *const u64),
+            core::ptr::read_volatile((address + 8) as *const u64),
+        ))
+    }
+}
+
+fn syscall_readv(fd: u64, iov: u64, iovcnt: u64) -> u64 {
+    if iovcnt == 0 {
+        return 0;
+    }
+    if iovcnt > IOV_MAX {
+        return EINVAL;
+    }
+    let mut total = 0u64;
+    for index in 0..iovcnt {
+        let Some((base, length)) = read_iovec(iov, index) else {
+            return EFAULT;
+        };
+        if length == 0 {
+            continue;
+        }
+        if base < 4096 {
+            return EFAULT;
+        }
+        let count = syscall_read(fd, base, length);
+        if count == EBADF || count == EFAULT || count > length {
+            return if count > length { EFAULT } else { count };
+        }
+        total += count;
+    }
+    total
+}
+
+fn syscall_writev(fd: u64, iov: u64, iovcnt: u64) -> u64 {
+    if iovcnt == 0 {
+        return 0;
+    }
+    if iovcnt > IOV_MAX {
+        return EINVAL;
+    }
+    let mut total = 0u64;
+    for index in 0..iovcnt {
+        let Some((base, length)) = read_iovec(iov, index) else {
+            return EFAULT;
+        };
+        if length == 0 {
+            continue;
+        }
+        if base < 4096 || length > 4096 {
+            return EFAULT;
+        }
+        let count = syscall_write(fd, base, length);
+        if count == EBADF || count == EFAULT || count > length {
+            return if count > length { EFAULT } else { count };
+        }
+        total += count;
+    }
+    total
 }
 
 fn syscall_close(fd: u64) -> u64 {
@@ -1033,26 +1158,7 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
     let a5 = frame.regs[5];
     crate::arch::current::cpu::native::trace_syscall(nr, a0, a1, a4);
     let ret = match nr {
-        SYS_WRITE => {
-            if a0 == 1 || a0 == 2 {
-                let ptr = a1 as *const u8;
-                let len = a2 as usize;
-                if !ptr.is_null() && len > 0 && len <= 4096 {
-                    let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
-                    crate::serial_write_bytes(slice);
-                    len as u64
-                } else {
-                    EBADF
-                }
-            } else {
-                match unsafe { (*core::ptr::addr_of!(FD_TABLE)).get(a0 as usize).copied() } {
-                    Some(entry) if entry.kind == FD_PIPE_WRITE => {
-                        syscall_pipe_write(entry.slot, a1, a2)
-                    }
-                    _ => EBADF,
-                }
-            }
-        }
+        SYS_WRITE => syscall_write(a0, a1, a2),
         SYS_EXIT | SYS_EXIT_GROUP => {
             if crate::scheduler::aarch64_user_exit(frame, a0) {
                 return;
@@ -1089,7 +1195,10 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
             }
         }
         SYS_OPENAT => syscall_openat(a1),
+        SYS_LSEEK => syscall_lseek(a0, a1, a2),
         SYS_READ => syscall_read(a0, a1, a2),
+        SYS_READV => syscall_readv(a0, a1, a2),
+        SYS_WRITEV => syscall_writev(a0, a1, a2),
         SYS_CLOSE => syscall_close(a0),
         SYS_GETPID | SYS_GETTID => 1,
         SYS_BRK => syscall_brk(a0),

@@ -9,7 +9,10 @@ use core::panic::PanicInfo;
 
 const SYS_OPENAT: u64 = 56;
 const SYS_CLOSE: u64 = 57;
+const SYS_LSEEK: u64 = 62;
 const SYS_READ: u64 = 63;
+const SYS_READV: u64 = 65;
+const SYS_WRITEV: u64 = 66;
 const SYS_WRITE: u64 = 64;
 const SYS_EXIT: u64 = 93;
 const SYS_CLOCK_GETTIME: u64 = 113;
@@ -19,6 +22,10 @@ const SYS_GETRANDOM: u64 = 278;
 const AT_FDCWD: u64 = (-100i64) as u64;
 const O_RDONLY: u64 = 0;
 const CLOCK_MONOTONIC: u64 = 1;
+const SEEK_SET: u64 = 0;
+const SEEK_END: u64 = 2;
+const EINVAL: u64 = (-22i64) as u64;
+const EBADF: u64 = (-9i64) as u64;
 
 #[inline(always)]
 unsafe fn syscall1(nr: u64, a0: u64) -> u64 {
@@ -120,6 +127,67 @@ extern "C" fn ginux_user_main(_sp: u64) -> ! {
     }
     write_str(b"a64-abi: file ");
     write_str(&data[..count as usize]);
+
+    // lseek/readv on a fresh descriptor over the same FAT file.
+    let fd = unsafe { syscall4(SYS_OPENAT, AT_FDCWD, path.as_ptr() as u64, O_RDONLY, 0) };
+    if (fd as i64) < 0 {
+        fail(b"lseek-open");
+    }
+    let size = unsafe { syscall3(SYS_LSEEK, fd, 0, SEEK_END) };
+    if size == 0 || size > 39 {
+        fail(b"lseek-end");
+    }
+    if unsafe { syscall3(SYS_LSEEK, fd, 0, SEEK_SET) } != 0 {
+        fail(b"lseek-set");
+    }
+    if unsafe { syscall3(SYS_LSEEK, fd, (-1i64) as u64, SEEK_SET) } != EINVAL {
+        fail(b"lseek-neg");
+    }
+    if unsafe { syscall3(SYS_LSEEK, 999, 0, SEEK_SET) } != EBADF {
+        fail(b"lseek-badfd");
+    }
+    unsafe {
+        syscall3(SYS_LSEEK, fd, 0, SEEK_SET);
+    }
+
+    let mut first = [0u8; 7];
+    let mut second = [0u8; 32];
+    let iov = [
+        first.as_mut_ptr() as u64,
+        first.len() as u64,
+        second.as_mut_ptr() as u64,
+        second.len() as u64,
+    ];
+    let total = unsafe { syscall3(SYS_READV, fd, iov.as_ptr() as u64, 2) };
+    if total != size {
+        fail(b"readv-total");
+    }
+    let n1 = core::cmp::min(size as usize, first.len());
+    let n2 = size as usize - n1;
+    let mut joined = [0u8; 39];
+    joined[..n1].copy_from_slice(&first[..n1]);
+    joined[n1..size as usize].copy_from_slice(&second[..n2]);
+    if size < 14 || &joined[..14] != b"HELLO FROM FAT" {
+        fail(b"readv-data");
+    }
+    write_str(b"a64-abi: lseek+readv OK\r\n");
+    unsafe {
+        syscall1(SYS_CLOSE, fd);
+    }
+
+    // writev emits two iovecs to the console as one logical write.
+    let head = b"a64-abi: writev ";
+    let tail = b"OK\r\n";
+    let wiov = [
+        head.as_ptr() as u64,
+        head.len() as u64,
+        tail.as_ptr() as u64,
+        tail.len() as u64,
+    ];
+    let written = unsafe { syscall3(SYS_WRITEV, 1, wiov.as_ptr() as u64, 2) };
+    if written != (head.len() + tail.len()) as u64 {
+        fail(b"writev");
+    }
 
     // uname.
     let mut uts = [0u8; 65 * 6];
