@@ -75,6 +75,8 @@ check_log() {
   grep -q "a64-abi: file HELLO FROM FAT" "$log"
   grep -q "a64-abi: lseek+readv OK" "$log"
   grep -q "a64-abi: writev OK" "$log"
+  grep -q "a64-abi: pread64 OK" "$log"
+  grep -q "a64-abi: pwrite OK" "$log"
   grep -q "a64-abi: uname Ginux" "$log"
   grep -q "a64-abi: clock OK" "$log"
   grep -q "a64-abi: sleep OK" "$log"

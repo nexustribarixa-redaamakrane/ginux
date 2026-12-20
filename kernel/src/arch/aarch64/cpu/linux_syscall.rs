@@ -19,6 +19,8 @@ const SYS_OPENAT: u64 = 56;
 const SYS_CLOSE: u64 = 57;
 const SYS_LSEEK: u64 = 62;
 const SYS_READ: u64 = 63;
+const SYS_PREAD64: u64 = 67;
+const SYS_PWRITE64: u64 = 68;
 const SYS_READV: u64 = 65;
 const SYS_WRITEV: u64 = 66;
 const SYS_IOCTL: u64 = 29;
@@ -59,6 +61,7 @@ const SYS_GETEGID: u64 = 177;
 const ENOENT: u64 = (-2i64) as u64;
 const EBADF: u64 = (-9i64) as u64;
 const EFAULT: u64 = (-14i64) as u64;
+const ESPIPE: u64 = (-29i64) as u64;
 const EINVAL: u64 = (-22i64) as u64;
 const ENOMEM: u64 = (-12i64) as u64;
 const EMFILE: u64 = (-24i64) as u64;
@@ -309,6 +312,81 @@ fn syscall_read(fd: u64, buffer: u64, count: u64) -> u64 {
                 }
                 copied as u64
             }
+            _ => EBADF,
+        }
+    }
+}
+
+/// `pread64(2)`: read at an absolute offset without moving the descriptor's
+/// own offset. Pipes are not seekable.
+fn syscall_pread64(fd: u64, buffer: u64, count: u64, offset: u64) -> u64 {
+    if (offset as i64) < 0 {
+        return EINVAL;
+    }
+    unsafe {
+        let entry = (*core::ptr::addr_of!(FD_TABLE)).get(fd as usize).copied();
+        let Some(entry) = entry else {
+            return EBADF;
+        };
+        match entry.kind {
+            FD_FILE => {
+                if buffer < 4096 && count != 0 {
+                    return EFAULT;
+                }
+                let lengths = &*core::ptr::addr_of!(FILE_LENGTH);
+                let available = lengths[entry.slot].saturating_sub(offset as usize);
+                let copied = core::cmp::min(available, count as usize);
+                if copied != 0 {
+                    let source =
+                        (core::ptr::addr_of!(FILE_DATA[entry.slot]) as *const u8).add(offset as usize);
+                    core::ptr::copy_nonoverlapping(source, buffer as *mut u8, copied);
+                }
+                copied as u64
+            }
+            FD_PIPE_READ | FD_PIPE_WRITE => ESPIPE,
+            _ => EBADF,
+        }
+    }
+}
+
+/// `pwrite64(2)`: write at an absolute offset without moving the descriptor's
+/// own offset. Console descriptors ignore the offset; for a file slot the
+/// write is bounded by the in-memory buffer capacity.
+fn syscall_pwrite64(fd: u64, buffer: u64, count: u64, offset: u64) -> u64 {
+    if fd == 1 || fd == 2 {
+        return syscall_write(fd, buffer, count);
+    }
+    if (offset as i64) < 0 {
+        return EINVAL;
+    }
+    if buffer < 4096 && count != 0 {
+        return EFAULT;
+    }
+    unsafe {
+        let entry = (*core::ptr::addr_of!(FD_TABLE)).get(fd as usize).copied();
+        let Some(entry) = entry else {
+            return EBADF;
+        };
+        match entry.kind {
+            FD_FILE => {
+                let start = offset as usize;
+                let end = match start.checked_add(count as usize) {
+                    Some(end) if end <= FILE_SLOT_CAPACITY => end,
+                    _ => return EINVAL,
+                };
+                if count != 0 {
+                    let target =
+                        (core::ptr::addr_of_mut!(FILE_DATA[entry.slot]) as *mut u8).add(start);
+                    core::ptr::copy_nonoverlapping(buffer as *const u8, target, count as usize);
+                }
+                let lengths = &mut *core::ptr::addr_of_mut!(FILE_LENGTH);
+                if end > lengths[entry.slot] {
+                    lengths[entry.slot] = end;
+                }
+                count as u64
+            }
+            FD_PIPE_WRITE => syscall_pipe_write(entry.slot, buffer, count),
+            FD_PIPE_READ => ESPIPE,
             _ => EBADF,
         }
     }
@@ -1272,6 +1350,8 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
         SYS_OPENAT => syscall_openat(a1),
         SYS_LSEEK => syscall_lseek(a0, a1, a2),
         SYS_READ => syscall_read(a0, a1, a2),
+        SYS_PREAD64 => syscall_pread64(a0, a1, a2, a3),
+        SYS_PWRITE64 => syscall_pwrite64(a0, a1, a2, a3),
         SYS_READV => syscall_readv(a0, a1, a2),
         SYS_WRITEV => syscall_writev(a0, a1, a2),
         SYS_CLOSE => syscall_close(a0),

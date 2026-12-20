@@ -11,6 +11,8 @@ const SYS_OPENAT: u64 = 56;
 const SYS_CLOSE: u64 = 57;
 const SYS_LSEEK: u64 = 62;
 const SYS_READ: u64 = 63;
+const SYS_PREAD64: u64 = 67;
+const SYS_PWRITE64: u64 = 68;
 const SYS_READV: u64 = 65;
 const SYS_WRITEV: u64 = 66;
 const SYS_WRITE: u64 = 64;
@@ -202,6 +204,67 @@ extern "C" fn ginux_user_main(_sp: u64) -> ! {
     let written = unsafe { syscall3(SYS_WRITEV, 1, wiov.as_ptr() as u64, 2) };
     if written != (head.len() + tail.len()) as u64 {
         fail(b"writev");
+    }
+
+    // pread64 reads at an absolute offset without moving the fd offset.
+    let fd = unsafe { syscall4(SYS_OPENAT, AT_FDCWD, path.as_ptr() as u64, O_RDONLY, 0) };
+    if (fd as i64) < 0 {
+        fail(b"pread-open");
+    }
+    let mut phead = [0u8; 4];
+    let mut ppeek = [0u8; 4];
+    let mut ptail = [0u8; 4];
+    if unsafe { syscall3(SYS_READ, fd, phead.as_mut_ptr() as u64, phead.len() as u64) } != 4 {
+        fail(b"pread-read1");
+    }
+    if unsafe {
+        syscall4(
+            SYS_PREAD64,
+            fd,
+            ppeek.as_mut_ptr() as u64,
+            ppeek.len() as u64,
+            0,
+        )
+    } != 4
+    {
+        fail(b"pread64");
+    }
+    if unsafe { syscall3(SYS_READ, fd, ptail.as_mut_ptr() as u64, ptail.len() as u64) } != 4 {
+        fail(b"pread-read2");
+    }
+    if &phead != b"HELL" || &ppeek != b"HELL" || &ptail != b"O FR" {
+        fail(b"pread-data");
+    }
+    if unsafe {
+        syscall4(
+            SYS_PREAD64,
+            fd,
+            ppeek.as_mut_ptr() as u64,
+            1,
+            (-1i64) as u64,
+        )
+    } != EINVAL
+    {
+        fail(b"pread-neg");
+    }
+    unsafe {
+        syscall1(SYS_CLOSE, fd);
+    }
+    write_str(b"a64-abi: pread64 OK\r\n");
+
+    // pwrite64 to the console ignores the offset and emits one buffer.
+    let note = b"a64-abi: pwrite OK\r\n";
+    let count = unsafe {
+        syscall4(
+            SYS_PWRITE64,
+            1,
+            note.as_ptr() as u64,
+            note.len() as u64,
+            0,
+        )
+    };
+    if count != note.len() as u64 {
+        fail(b"pwrite64");
     }
 
     // uname.
