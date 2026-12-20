@@ -26,6 +26,8 @@ const SYS_WRITE: u64 = 64;
 const SYS_EXIT: u64 = 93;
 const SYS_EXIT_GROUP: u64 = 94;
 const SYS_CLOCK_GETTIME: u64 = 113;
+const SYS_NANOSLEEP: u64 = 101;
+const SYS_CLOCK_NANOSLEEP: u64 = 115;
 const SYS_UNAME: u64 = 160;
 const SYS_GETPID: u64 = 172;
 const SYS_GETTID: u64 = 178;
@@ -75,6 +77,10 @@ const SEEK_SET: u64 = 0;
 const SEEK_CUR: u64 = 1;
 const SEEK_END: u64 = 2;
 const IOV_MAX: u64 = 16;
+
+const CLOCK_REALTIME: u64 = 0;
+const CLOCK_MONOTONIC: u64 = 1;
+const TIMER_ABSTIME: u64 = 1;
 
 const O_WRONLY: u32 = 1;
 const O_NONBLOCK: u32 = 0x800;
@@ -487,6 +493,75 @@ fn syscall_clock_gettime(clock_id: u64, pointer: u64) -> u64 {
         core::ptr::write_volatile((pointer as *mut u64).add(1), nanoseconds);
     }
     0
+}
+
+/// Converts a user-space `struct timespec` into architected-counter ticks.
+fn timespec_ticks(pointer: u64) -> Option<Option<u64>> {
+    if pointer < 4096 {
+        return Some(None); // EFAULT
+    }
+    let seconds = unsafe { core::ptr::read_volatile(pointer as *const u64) };
+    let nanos = unsafe { core::ptr::read_volatile((pointer as usize + 8) as *const u64) };
+    if nanos >= 1_000_000_000 {
+        return None; // EINVAL
+    }
+    let frequency = crate::arch::current::timer::monotonic_frequency().unwrap_or(62_500_000);
+    let fractional = ((nanos as u128 * frequency as u128) / 1_000_000_000) as u64;
+    Some(Some(
+        seconds.saturating_mul(frequency).saturating_add(fractional),
+    ))
+}
+
+fn clear_remainder(remain: u64) {
+    if remain >= 4096 {
+        unsafe {
+            core::ptr::write_volatile(remain as *mut u64, 0);
+            core::ptr::write_volatile((remain as usize + 8) as *mut u64, 0);
+        }
+    }
+}
+
+fn wait_until(target: u64) {
+    while crate::arch::current::timer::timestamp_counter() < target {
+        core::hint::spin_loop();
+    }
+}
+
+/// `nanosleep(2)`: relative sleep measured on the architected counter, so the
+/// elapsed time is observable through `clock_gettime(CLOCK_MONOTONIC)`.
+fn syscall_nanosleep(request: u64, remain: u64) -> u64 {
+    match timespec_ticks(request) {
+        None => EINVAL,
+        Some(None) => EFAULT,
+        Some(Some(ticks)) => {
+            clear_remainder(remain);
+            wait_until(crate::arch::current::timer::timestamp_counter().saturating_add(ticks));
+            0
+        }
+    }
+}
+
+/// `clock_nanosleep(2)`: monotonic relative or absolute sleep. Other clocks
+/// are rejected rather than silently treated as monotonic.
+fn syscall_clock_nanosleep(clock_id: u64, flags: u64, request: u64, remain: u64) -> u64 {
+    let id = clock_id & 0xffff_ffff;
+    if !matches!(id, CLOCK_REALTIME | CLOCK_MONOTONIC) || flags & !TIMER_ABSTIME != 0 {
+        return EINVAL;
+    }
+    match timespec_ticks(request) {
+        None => EINVAL,
+        Some(None) => EFAULT,
+        Some(Some(ticks)) => {
+            clear_remainder(remain);
+            let target = if flags & TIMER_ABSTIME != 0 {
+                ticks
+            } else {
+                crate::arch::current::timer::timestamp_counter().saturating_add(ticks)
+            };
+            wait_until(target);
+            0
+        }
+    }
 }
 
 fn next_random() -> u64 {
@@ -1205,6 +1280,8 @@ pub(crate) fn handle_svc(frame: &mut ExceptionFrame) {
         SYS_MMAP => syscall_mmap(a0, a1, a2, a3, a4, a5),
         SYS_UNAME => syscall_uname(a0),
         SYS_CLOCK_GETTIME => syscall_clock_gettime(a0, a1),
+        SYS_NANOSLEEP => syscall_nanosleep(a0, a1),
+        SYS_CLOCK_NANOSLEEP => syscall_clock_nanosleep(a0, a1, a2, a3),
         201 => syscall_time(a0), // x86-numbered time(2) compatibility
         7 => syscall_poll(a0, a1, a2), // x86-numbered poll(2) compatibility
         SYS_PSELECT6 => syscall_pselect6(a0, a1, a2, a3, a4, a5),

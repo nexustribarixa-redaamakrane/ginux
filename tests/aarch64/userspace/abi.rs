@@ -15,13 +15,16 @@ const SYS_READV: u64 = 65;
 const SYS_WRITEV: u64 = 66;
 const SYS_WRITE: u64 = 64;
 const SYS_EXIT: u64 = 93;
+const SYS_NANOSLEEP: u64 = 101;
 const SYS_CLOCK_GETTIME: u64 = 113;
+const SYS_CLOCK_NANOSLEEP: u64 = 115;
 const SYS_UNAME: u64 = 160;
 const SYS_GETRANDOM: u64 = 278;
 
 const AT_FDCWD: u64 = (-100i64) as u64;
 const O_RDONLY: u64 = 0;
 const CLOCK_MONOTONIC: u64 = 1;
+const TIMER_ABSTIME: u64 = 1;
 const SEEK_SET: u64 = 0;
 const SEEK_END: u64 = 2;
 const EINVAL: u64 = (-22i64) as u64;
@@ -94,6 +97,18 @@ fn fail(reason: &[u8]) -> ! {
 
 fn c_string_length(buffer: &[u8]) -> usize {
     buffer.iter().position(|byte| *byte == 0).unwrap_or(buffer.len())
+}
+
+fn elapsed_ns(first: &[u64; 2], second: &[u64; 2]) -> u64 {
+    let (seconds, nanos) = if second[1] >= first[1] {
+        (second[0].saturating_sub(first[0]), second[1] - first[1])
+    } else {
+        (
+            second[0].saturating_sub(first[0]).saturating_sub(1),
+            second[1] + 1_000_000_000 - first[1],
+        )
+    };
+    seconds.saturating_mul(1_000_000_000).saturating_add(nanos)
 }
 
 global_asm!(
@@ -214,6 +229,72 @@ extern "C" fn ginux_user_main(_sp: u64) -> ! {
         fail(b"clock-order");
     }
     write_str(b"a64-abi: clock OK\r\n");
+
+    // nanosleep must actually advance the monotonic clock by ~5 ms.
+    let mut before = [0u64; 2];
+    unsafe {
+        syscall2(SYS_CLOCK_GETTIME, CLOCK_MONOTONIC, before.as_mut_ptr() as u64);
+    }
+    let delay = [0u64, 5_000_000u64];
+    if unsafe { syscall2(SYS_NANOSLEEP, delay.as_ptr() as u64, 0) } != 0 {
+        fail(b"nanosleep");
+    }
+    let mut after = [0u64; 2];
+    unsafe {
+        syscall2(SYS_CLOCK_GETTIME, CLOCK_MONOTONIC, after.as_mut_ptr() as u64);
+    }
+    if elapsed_ns(&before, &after) < 4_000_000 {
+        fail(b"nanosleep-time");
+    }
+
+    // clock_nanosleep relative mode advances the clock by ~1 ms.
+    before = after;
+    let relative = [0u64, 1_000_000u64];
+    if unsafe {
+        syscall4(
+            SYS_CLOCK_NANOSLEEP,
+            CLOCK_MONOTONIC,
+            0,
+            relative.as_ptr() as u64,
+            0,
+        )
+    } != 0
+    {
+        fail(b"clock-nanosleep");
+    }
+    let mut after_relative = [0u64; 2];
+    unsafe {
+        syscall2(
+            SYS_CLOCK_GETTIME,
+            CLOCK_MONOTONIC,
+            after_relative.as_mut_ptr() as u64,
+        );
+    }
+    if elapsed_ns(&before, &after_relative) < 800_000 {
+        fail(b"clock-nanosleep-time");
+    }
+
+    // A past absolute deadline returns immediately.
+    let past = [0u64, 0u64];
+    if unsafe {
+        syscall4(
+            SYS_CLOCK_NANOSLEEP,
+            CLOCK_MONOTONIC,
+            TIMER_ABSTIME,
+            past.as_ptr() as u64,
+            0,
+        )
+    } != 0
+    {
+        fail(b"clock-nanosleep-abs");
+    }
+
+    // A malformed timespec is rejected rather than spinning.
+    let invalid = [0u64, 1_000_000_000u64];
+    if unsafe { syscall2(SYS_NANOSLEEP, invalid.as_ptr() as u64, 0) } != EINVAL {
+        fail(b"nanosleep-invalid");
+    }
+    write_str(b"a64-abi: sleep OK\r\n");
 
     // getrandom must fill the buffer with non-zero bytes.
     let mut random = [0u8; 16];

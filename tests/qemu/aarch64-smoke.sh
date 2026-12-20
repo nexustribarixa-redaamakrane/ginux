@@ -77,6 +77,7 @@ check_log() {
   grep -q "a64-abi: writev OK" "$log"
   grep -q "a64-abi: uname Ginux" "$log"
   grep -q "a64-abi: clock OK" "$log"
+  grep -q "a64-abi: sleep OK" "$log"
   grep -q "a64-abi: random OK" "$log"
   grep -q "ginux: aarch64 abi exit=0" "$log"
   grep -q "native-echo: native hello" "$log"
